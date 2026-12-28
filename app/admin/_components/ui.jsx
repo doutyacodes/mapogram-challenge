@@ -3,7 +3,7 @@
 // Small building blocks shared by the admin screens
 import { useId } from "react";
 import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 
 export const inputClass =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 " +
@@ -11,7 +11,7 @@ export const inputClass =
   "aria-[invalid=true]:border-red-500";
 
 const buttonBase =
-  "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors " +
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 " +
   "disabled:cursor-not-allowed disabled:opacity-60";
 export const primaryButton = `${buttonBase} bg-indigo-600 text-white hover:bg-indigo-700`;
@@ -60,6 +60,39 @@ export function Modal({ title, onClose, children, size = "max-w-md", side = fals
         </DialogPanel>
       </div>
     </Dialog>
+  );
+}
+
+export const formatDate = (value) =>
+  value ? new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+
+/** Previous / next buttons under a list. Shows nothing when there is only one page. */
+export function Pager({ page, pages, disabled, onChange }) {
+  if (pages <= 1) return null;
+  return (
+    <nav className="flex items-center justify-end gap-3 text-sm" aria-label="Pages of results">
+      <span className="text-slate-600">
+        Page {page} of {pages}
+      </span>
+      <button
+        type="button"
+        aria-label="Previous page"
+        disabled={page <= 1 || disabled}
+        onClick={() => onChange(page - 1)}
+        className={`${secondaryButton} px-3`}
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        aria-label="Next page"
+        disabled={page >= pages || disabled}
+        onClick={() => onChange(page + 1)}
+        className={`${secondaryButton} px-3`}
+      >
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </nav>
   );
 }
 

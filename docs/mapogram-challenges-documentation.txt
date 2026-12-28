@@ -113,6 +113,14 @@ The panel lists all challenges, creates and edits them, switches them on
 or off, prints their QR codes, and adds districts to a page. It records
 who created each challenge.
 
+It also shows how users are doing, in total and for each challenge:
+  Attempted      users who accepted the challenge
+  In progress    accepted, not finished yet
+  Completed      proof was checked and points were given
+Clicking a number lists those users with their dates, points and proof.
+The numbers come from user_challenges. A QR scan that fails is not
+recorded.
+
   POST  /api/admin/auth/login
   POST  /api/admin/auth/logout
   POST  /api/admin/auth/password             change password
@@ -124,6 +132,7 @@ who created each challenge.
   PATCH /api/admin/challenges/:id            edit, switch on or off
   GET   /api/admin/challenges/:id/qr         QR code
   POST  /api/admin/challenges/:id/qr         replace the QR code
+  GET   /api/admin/challenges/:id/users      users who attempted it
   GET   /api/search-districts                find a district outline
   POST  wowfy.in/newsonmap/upload.php        image upload
 
@@ -408,7 +417,7 @@ challenge_qr_codes (0)
   Used in: admin panel, checking a scan.
 user_challenges (1)
   Stores:  user, challenge, status, points earned, start and end date.
-  Used in: accept, complete, total points, leaderboard.
+  Used in: accept, complete, total points, leaderboard, admin panel.
 people_data (0)
   Stores:  who completed a challenge, and the number of likes.
   Used in: People tab.
