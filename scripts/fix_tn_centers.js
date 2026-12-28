@@ -1,13 +1,7 @@
-const mysql = require('mysql2/promise');
+const { connect } = require('./db');
 
 async function fixCenters() {
-  const c = await mysql.createConnection({
-    host: '68.178.163.247', 
-    user:'devuser_mapogram_challenges', 
-    database:'devuser_mapogram_challenges', 
-    password:'devuser_mapogram_challenges', 
-    port: 3306
-  });
+  const c = await connect();
 
   try {
     const [rows] = await c.execute('SELECT id, name, geojson FROM districts WHERE page_id=20000');

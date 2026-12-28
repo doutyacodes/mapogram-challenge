@@ -212,8 +212,6 @@ export async function POST(req, props) {
       hasFollowedCommunities: totalFollows.length > 0,
     };
 
-    console.log("cleanPayload", cleanPayload);
-    console.log("newTokenPayload", newTokenPayload);
 
     // Generate updated token
     const newToken = jwt.sign(

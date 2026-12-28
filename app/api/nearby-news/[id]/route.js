@@ -1,9 +1,9 @@
 import { db } from "@/utils";
 import { HYPERLOCAL_NEWS } from "@/utils/schema/schema";
+import { deleteNewsImage } from '@/lib/uploadServer';
 import { NextResponse } from "next/server";
 import { authenticate } from "@/lib/jwtMiddleware";
 import { eq } from "drizzle-orm";
-import Client from 'ssh2-sftp-client';
 
 
 // GET handler to fetch news item by ID
@@ -159,7 +159,7 @@ export async function PUT(req, props) {
       try {
         // Extract filename from the URL
         const oldImageFilename = old_image_url.split('/').pop();
-        await deleteImageFromCPanel(oldImageFilename);
+        await deleteNewsImage(oldImageFilename);
       } catch (deleteError) {
         console.error("Error deleting old image:", deleteError);
         // Continue with the update even if image deletion fails
@@ -179,35 +179,6 @@ export async function PUT(req, props) {
   }
 }
 
-// Function to delete image from cPanel
-async function deleteImageFromCPanel(filename) {
-  const sftp = new Client();
-  try {
-    await sftp.connect({
-      host: '68.178.163.247',
-      port: 22,
-      username: 'devusr',
-      password: 'Wowfyuser#123',
-    });
-    
-    // Path to delete the file
-    const remotePath = `/home/devusr/public_html/testusr/images/${filename}`;
-    
-    // Check if file exists before attempting to delete
-    const exists = await sftp.exists(remotePath);
-    if (exists) {
-      await sftp.delete(remotePath);
-      console.log(`Deleted image: ${remotePath}`);
-    }
-  } catch (sftpError) {
-    console.error('SFTP Error:', sftpError);
-    // Continue with the deletion even if file deletion fails
-    throw sftpError;
-  } finally {
-    // Always close the connection
-    await sftp.end();
-  }
-}
 
 // Function to calculate distance between two points in kilometers
 function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -270,7 +241,7 @@ export async function DELETE(req, props) {
       // Extract filename from the URL
       const imageFilename = imageUrl.split('/').pop();
       try {
-        await deleteImageFromCPanel(imageFilename);
+        await deleteNewsImage(imageFilename);
       } catch (deleteError) {
         console.error("Error deleting image:", deleteError);
         // Continue with the deletion even if image deletion fails

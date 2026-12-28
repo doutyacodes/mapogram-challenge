@@ -50,8 +50,6 @@ export async function GET(req) {
       }, { status: 400 });
     }
 
-    console.log("Home API - viewerId:", viewerId, "location:", userLat, userLng, "radius:", radiusKm);
-
     // Get all layers that the user follows
     const followedLayers = await db
       .select({

@@ -1,14 +1,17 @@
 // /api/admin/create-official-user/route.js
 import { db } from "@/utils";
-import { ROLES, USERS, USER_PROFILES } from "@/utils/schema/schema";
+import { ROLES, USERNAMES, USERS, USER_PROFILES } from "@/utils/schema/schema";
 import { USER_ENTITIES } from "@/utils/schema/community_schema";
 import { NextResponse } from "next/server";
 import { hash } from "bcryptjs";
 import { eq } from "drizzle-orm";
-import { BASE_IMG_URL } from "@/lib/map/constants";
+import { requireOfficialAdmin } from "@/lib/permissions/admin";
 
 export async function POST(req) {
   try {
+    const admin = await requireOfficialAdmin(req);
+    if (admin.response) return admin.response;
+
     const body = await req.json();
     const { name, username, password, bio } = body;
 
@@ -43,11 +46,11 @@ export async function POST(req) {
       );
     }
 
-    // Check if username already exists
+    // Check if username already exists (usernames holds both users and pages)
     const existingUser = await db
-      .select()
-      .from(USERS)
-      .where(eq(USERS.username, username.toLowerCase()))
+      .select({ id: USERNAMES.id })
+      .from(USERNAMES)
+      .where(eq(USERNAMES.username, username.toLowerCase()))
       .limit(1);
 
     if (existingUser.length > 0) {
@@ -102,6 +105,13 @@ export async function POST(req) {
       if (!newUser) {
         throw new Error("User creation failed");
       }
+
+      // Reserve the username, like signup does
+      await tx.insert(USERNAMES).values({
+        username: newUser.username,
+        entity_type: 'user',
+        entity_id: newUser.id,
+      });
 
       // 3. Create USER_PROFILES (no profile picture for official users created by admin)
       await tx.insert(USER_PROFILES).values({

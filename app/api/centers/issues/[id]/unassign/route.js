@@ -1,31 +1,23 @@
-// /api/issues/[id]/unassign/route.js
+// PATCH /api/centers/issues/:id/unassign - a center admin removes the assigned person
 import { NextResponse } from 'next/server';
+import { eq } from 'drizzle-orm';
 import { db } from '@/utils';
 import { USER_POST_ISSUE_DETAILS } from '@/utils/schema/centers_schema';
-import { eq } from 'drizzle-orm';
+import { authorizeIssue } from '@/lib/permissions/issues';
 
 export async function PATCH(request, props) {
-  const params = await props.params;
   try {
-    const { id } = params;
+    const access = await authorizeIssue(request, await props.params, ({ isAdmin }) => isAdmin);
+    if (access.response) return access.response;
 
-    // Unassign user from issue
     await db
       .update(USER_POST_ISSUE_DETAILS)
-      .set({ 
-        assigned_to_user_id: null,
-        assigned_by_user_id: null,
-        self_assigned: false,
-        updated_at: new Date()
-      })
-      .where(eq(USER_POST_ISSUE_DETAILS.post_id, parseInt(id)));
+      .set({ assigned_to_user_id: null, assigned_by_user_id: null, self_assigned: false, updated_at: new Date() })
+      .where(eq(USER_POST_ISSUE_DETAILS.post_id, access.postId));
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Error unassigning user:', error);
-    return NextResponse.json(
-      { error: 'Failed to unassign user' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to unassign user' }, { status: 500 });
   }
 }

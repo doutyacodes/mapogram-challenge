@@ -16,15 +16,13 @@ export async function POST(req) {
     // }
 
     // Validate that each community has both communityId and roleId
-    const isValidData = communities.every(c => c.communityId && c.roleId);
+    const isValidData = Array.isArray(communities) && communities.length > 0 && communities.every(c => c.communityId && c.roleId);
     if (!isValidData) {
       return NextResponse.json(
         { message: 'Invalid community or role data' },
         { status: 400 }
       );
     }
-
-    console.log("communities",communities)
 
     // Get token from cookies
     const token = req.cookies.get("user_token")?.value;
@@ -33,6 +31,12 @@ export async function POST(req) {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const userId = decoded.id;
+    if (!userId) {
+      return NextResponse.json(
+        { message: 'Please log in or sign up to follow communities' },
+        { status: 401 }
+      );
+    }
 
     // Check if user already follows these communities
     const communityIds = communities.map(c => c.communityId);
@@ -81,9 +85,6 @@ export async function POST(req) {
       ...cleanPayload,
       hasFollowedCommunities: totalFollows.length > 0,
     };
-
-    console.log("cleanPayload", cleanPayload)
-    console.log("newTokenPayload", newTokenPayload)
 
     // Generate updated token
     const newToken = jwt.sign(

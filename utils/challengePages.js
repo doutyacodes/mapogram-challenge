@@ -5,8 +5,7 @@
 //
 // User activity: `user_challenges` (accept / complete + points), `people_data` /
 // `people_media` / `people_likes` (the People tab).
-import jwt from "jsonwebtoken";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { db } from "@/utils";
 import {
   CHALLENGES,
@@ -18,30 +17,24 @@ import {
   PEOPLE_DATA,
   PEOPLE_LIKES,
   PEOPLE_MEDIA,
+  TASKS,
+  TASK_MAP,
   USERS,
   USER_CHALLENGES,
 } from "@/utils/schema/schema";
+import { checkQrText } from "@/lib/challengeQr";
+import { haversineMeters } from "@/utils/map/geometry";
+
+export { getUserId, toId } from "@/lib/session";
 
 export const CHALLENGE_PAGE_TYPE_CATEGORY = "challenge_page";
 export const STATE_TOURISM_TYPE = "State Tourism";
 export const CHALLENGE_CATEGORIES = ["Challenges", "Places", "Food", "Activity", "Events"];
 export const PROGRESS_STATUSES = ["accepted", "in_progress", "completed", "failed"];
 
-/** Signed-in user id from the user_token cookie; null for guests or a bad token. */
-export function getUserId(req) {
-  const token = req.cookies.get("user_token")?.value;
-  if (!token) return null;
-  try {
-    return jwt.verify(token, process.env.JWT_SECRET)?.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export const toId = (value) => {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
+// Everything about a challenge except who added it, for public replies
+const { created_by: _createdBy, ...publicColumns } = getTableColumns(CHALLENGES);
+export const PUBLIC_CHALLENGE_COLUMNS = publicColumns;
 
 /** Map category. Rows created before the category column derive it like PageView always did. */
 export function challengeCategory(row) {
@@ -51,6 +44,16 @@ export function challengeCategory(row) {
   if (row.frequency === "event") return "Events";
   if (row.exp_type === "arts" || row.frequency === "experience") return "Places";
   return "Challenges";
+}
+
+/**
+ * How a challenge is completed. "qr": scan the code at the place. "media": be near the place
+ * and upload a photo or video. Challenge pages always use QR codes; on the older /page/:id
+ * maps only Food and Events do.
+ */
+export function verificationMethod(challenge, pageTypeCategory) {
+  if (pageTypeCategory === CHALLENGE_PAGE_TYPE_CATEGORY) return "qr";
+  return ["Food", "Events"].includes(challengeCategory(challenge)) ? "qr" : "media";
 }
 
 /** Header label: "Kerala Tourism" for state maps, "<Type> Page" for the rest. */
@@ -273,67 +276,116 @@ export async function getUserProgress(userId, pageId) {
   return { accepted, completedIds, totalPoints };
 }
 
+/** Where a challenge takes place: its first map task, else its own location (as /api/challenges shows it). */
+async function challengeLocation(tx, challenge) {
+  const [task] = await tx
+    .select({ latitude: TASK_MAP.latitude, longitude: TASK_MAP.longitude })
+    .from(TASK_MAP)
+    .innerJoin(TASKS, eq(TASKS.id, TASK_MAP.task_id))
+    .where(and(eq(TASKS.challenge_id, challenge.id), eq(TASKS.is_active, true)))
+    .orderBy(asc(TASKS.order_index), asc(TASKS.id))
+    .limit(1);
+  const lat = toNumber(task?.latitude) ?? toNumber(challenge.latitude);
+  const lng = toNumber(task?.longitude) ?? toNumber(challenge.longitude);
+  return lat == null || lng == null ? null : { lat, lng };
+}
+
+// The phone's position can drift a little between "in range" on screen and the upload finishing
+const LOCATION_TOLERANCE_METERS = 100;
+
+/** Check the proof for completing a challenge. Returns null when it is fine, else { error, code }. */
+async function checkProof(tx, challenge, proof) {
+  if (verificationMethod(challenge, challenge.page_type_category) === "qr") {
+    return checkQrText(challenge.id, proof.qrCode, tx);
+  }
+  if (!proof.mediaUrl) return { error: "Upload a photo or video to complete this", code: 400 };
+  const place = await challengeLocation(tx, challenge);
+  if (!place) return null; // no stored location to compare with
+  if (!proof.location) return { error: "Turn on location to complete this", code: 400 };
+  const distance = haversineMeters(proof.location.lat, proof.location.lng, place.lat, place.lng);
+  return distance <= (challenge.radius_meters || 20) + LOCATION_TOLERANCE_METERS
+    ? null
+    : { error: "You must be closer to the location to complete this", code: 403 };
+}
+
 /**
- * Accept / complete a challenge for a user. Completing awards the challenge's reward
- * points once and adds the user to the People tab (with an optional proof image).
+ * Accept / complete a challenge for a user. Completing needs proof (see verificationMethod),
+ * awards the challenge's reward points once and adds the user to the People tab.
  * A completed challenge is never downgraded.
+ *
+ * proof: { qrCode, mediaUrl, mediaType: "image" | "video", location: { lat, lng } }
  */
-export async function recordProgress(userId, challengeId, status, mediaUrl = null) {
-  const [challenge] = await db
-    .select({ id: CHALLENGES.id, reward_points: CHALLENGES.reward_points, is_active: CHALLENGES.is_active })
-    .from(CHALLENGES)
-    .where(eq(CHALLENGES.id, challengeId))
-    .limit(1);
-  if (!challenge) return { error: "Challenge not found", code: 404 };
+export async function recordProgress(userId, challengeId, status, proof = {}) {
+  return db.transaction(async (tx) => {
+    // Locking the challenge row makes two requests at once wait for each other, so the
+    // points can't be awarded twice
+    const [challenge] = await tx.select().from(CHALLENGES).where(eq(CHALLENGES.id, challengeId)).limit(1).for("update");
+    if (!challenge) return { error: "Challenge not found", code: 404 };
 
-  const [existing] = await db
-    .select()
-    .from(USER_CHALLENGES)
-    .where(and(eq(USER_CHALLENGES.user_id, userId), eq(USER_CHALLENGES.challenge_id, challengeId)))
-    .orderBy(asc(USER_CHALLENGES.id))
-    .limit(1);
-
-  if (existing?.status === "completed") {
-    return { status: "completed", pointsEarned: 0, alreadyCompleted: true };
-  }
-  if (!challenge.is_active) return { error: "This challenge is no longer active", code: 409 };
-
-  const completing = status === "completed";
-  const pointsEarned = completing ? challenge.reward_points || 0 : 0;
-  const values = {
-    status,
-    is_accepted: true,
-    end_date: completing ? new Date() : null,
-    reward_points_earned: pointsEarned,
-  };
-
-  if (existing) {
-    await db.update(USER_CHALLENGES).set(values).where(eq(USER_CHALLENGES.id, existing.id));
-  } else {
-    await db.insert(USER_CHALLENGES).values({ user_id: userId, challenge_id: challengeId, ...values });
-    await db
-      .update(CHALLENGES)
-      .set({ participants_count: sql`COALESCE(${CHALLENGES.participants_count}, 0) + 1` })
-      .where(eq(CHALLENGES.id, challengeId));
-  }
-
-  if (completing) {
-    const [person] = await db
-      .select({ id: PEOPLE_DATA.id })
-      .from(PEOPLE_DATA)
-      .where(and(eq(PEOPLE_DATA.challenge_id, challengeId), eq(PEOPLE_DATA.user_id, userId)))
+    const [existing] = await tx
+      .select()
+      .from(USER_CHALLENGES)
+      .where(and(eq(USER_CHALLENGES.user_id, userId), eq(USER_CHALLENGES.challenge_id, challengeId)))
+      .orderBy(asc(USER_CHALLENGES.id))
       .limit(1);
-    let peopleId = person?.id;
-    if (!peopleId) {
-      const [res] = await db.insert(PEOPLE_DATA).values({ challenge_id: challengeId, user_id: userId });
-      peopleId = res.insertId;
-    }
-    if (mediaUrl) {
-      await db.insert(PEOPLE_MEDIA).values({ people_data_id: peopleId, media_url: mediaUrl, media_type: "image" });
-    }
-  }
 
-  return { status, pointsEarned };
+    if (existing?.status === "completed") {
+      return { status: "completed", pointsEarned: 0, alreadyCompleted: true };
+    }
+    if (!challenge.is_active) return { error: "This challenge is no longer active", code: 409 };
+
+    const completing = status === "completed";
+    if (completing) {
+      const [page] = await tx
+        .select({ category: PAGE_TYPES.category })
+        .from(PAGES)
+        .leftJoin(PAGE_TYPES, eq(PAGE_TYPES.id, PAGES.page_type_id))
+        .where(eq(PAGES.id, challenge.page_id))
+        .limit(1);
+      const problem = await checkProof(tx, { ...challenge, page_type_category: page?.category }, proof);
+      if (problem) return problem;
+    }
+
+    const pointsEarned = completing ? challenge.reward_points || 0 : 0;
+    const values = {
+      status,
+      is_accepted: true,
+      end_date: completing ? new Date() : null,
+      reward_points_earned: pointsEarned,
+    };
+
+    if (existing) {
+      await tx.update(USER_CHALLENGES).set(values).where(eq(USER_CHALLENGES.id, existing.id));
+    } else {
+      await tx.insert(USER_CHALLENGES).values({ user_id: userId, challenge_id: challengeId, ...values });
+      await tx
+        .update(CHALLENGES)
+        .set({ participants_count: sql`COALESCE(${CHALLENGES.participants_count}, 0) + 1` })
+        .where(eq(CHALLENGES.id, challengeId));
+    }
+
+    if (completing) {
+      const [person] = await tx
+        .select({ id: PEOPLE_DATA.id })
+        .from(PEOPLE_DATA)
+        .where(and(eq(PEOPLE_DATA.challenge_id, challengeId), eq(PEOPLE_DATA.user_id, userId)))
+        .limit(1);
+      let peopleId = person?.id;
+      if (!peopleId) {
+        const [res] = await tx.insert(PEOPLE_DATA).values({ challenge_id: challengeId, user_id: userId });
+        peopleId = res.insertId;
+      }
+      if (proof.mediaUrl) {
+        await tx.insert(PEOPLE_MEDIA).values({
+          people_data_id: peopleId,
+          media_url: proof.mediaUrl,
+          media_type: proof.mediaType === "video" ? "video" : "image",
+        });
+      }
+    }
+
+    return { status, pointsEarned };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -359,7 +411,7 @@ export async function getChallengeActivity(challengeId, viewerId) {
       name: USERS.name,
       username: USERS.username,
       avatar: avatarSql,
-      media: sql`(SELECT pm.media_url FROM people_media pm WHERE pm.people_data_id = ${PEOPLE_DATA.id} ORDER BY pm.id DESC LIMIT 1)`,
+      media: sql`(SELECT pm.media_url FROM people_media pm WHERE pm.people_data_id = ${PEOPLE_DATA.id} AND pm.media_type = 'image' ORDER BY pm.id DESC LIMIT 1)`,
       caption: sql`(SELECT pm.caption FROM people_media pm WHERE pm.people_data_id = ${PEOPLE_DATA.id} ORDER BY pm.id DESC LIMIT 1)`,
       liked: viewerId
         ? sql`EXISTS (SELECT 1 FROM people_likes pl WHERE pl.people_data_id = ${PEOPLE_DATA.id} AND pl.user_id = ${viewerId})`

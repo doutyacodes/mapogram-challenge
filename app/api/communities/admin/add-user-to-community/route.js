@@ -2,21 +2,16 @@
 // /api/admin/add-user-to-community/route.js
 // ============================================
 import { db } from "@/utils";
-import { USER_COMMUNITY_FOLLOW } from "@/utils/schema/community_schema";
+import { COMMUNITIES, COMMUNITY_TYPE_ROLES, USER_COMMUNITY_FOLLOW } from "@/utils/schema/community_schema";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
-import jwt from 'jsonwebtoken';
+import { requireOfficialAdmin } from "@/lib/permissions/admin";
 
 
 export async function POST(req) {
   try {
-    const token = req.cookies.get('user_token')?.value;
-    if (!token) {
-      return NextResponse.json(
-        { message: 'Authentication required' },
-        { status: 401 }
-      );
-    }
+    const admin = await requireOfficialAdmin(req);
+    if (admin.response) return admin.response;
 
     const body = await req.json();
     const { userId, communityId, roleId } = body;
@@ -27,6 +22,33 @@ export async function POST(req) {
         { message: "User ID, Community ID, and Role ID are required" },
         { status: 400 }
       );
+    }
+
+    // Official admins manage the communities they created; super admins manage all
+    const [community] = await db
+      .select({ created_by: COMMUNITIES.created_by, community_type_id: COMMUNITIES.community_type_id })
+      .from(COMMUNITIES)
+      .where(eq(COMMUNITIES.id, communityId))
+      .limit(1);
+    if (!community) {
+      return NextResponse.json({ message: "Community not found" }, { status: 404 });
+    }
+    if (admin.role !== "super_admin" && community.created_by !== admin.userId) {
+      return NextResponse.json({ message: "You can only add users to communities you created" }, { status: 403 });
+    }
+
+    const [role] = await db
+      .select({ id: COMMUNITY_TYPE_ROLES.id })
+      .from(COMMUNITY_TYPE_ROLES)
+      .where(
+        and(
+          eq(COMMUNITY_TYPE_ROLES.id, roleId),
+          eq(COMMUNITY_TYPE_ROLES.community_type_id, community.community_type_id)
+        )
+      )
+      .limit(1);
+    if (!role) {
+      return NextResponse.json({ message: "That role does not belong to this community" }, { status: 400 });
     }
 
     // Check if user is already in the community

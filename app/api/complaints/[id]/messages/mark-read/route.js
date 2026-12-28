@@ -1,7 +1,9 @@
 // /app/api/complaints/[id]/messages/mark-read/route.js
 import { NextResponse } from "next/server";
 import { db } from "@/utils";
-import { POST_CHAT_MESSAGES, USER_POSTS } from "@/utils/schema/schema";
+import { POST_CHAT_MESSAGES } from "@/utils/schema/schema";
+import { getUserId, toId } from "@/lib/session";
+import { getComplaintAccess } from "@/lib/permissions/complaints";
 import { eq, and } from "drizzle-orm";
 
 // PATCH - Mark messages as read
@@ -11,8 +13,8 @@ export async function PATCH(req, props) {
     const { id } = params;
     
     // Get user from token
-    const token = req.cookies.get("user_token")?.value;
-    if (!token) {
+    const userId = getUserId(req);
+    if (!userId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
@@ -20,15 +22,13 @@ export async function PATCH(req, props) {
     const { searchParams } = new URL(req.url);
     const userType = searchParams.get('userType') || 'user';
 
-    // Fetch post to verify access
-    const [post] = await db
-      .select()
-      .from(USER_POSTS)
-      .where(eq(USER_POSTS.id, parseInt(id)))
-      .limit(1);
-
-    if (!post) {
+    // The person who reported it, or someone who runs the service center it was sent to
+    const access = await getComplaintAccess(toId(id), userId);
+    if (!access) {
       return NextResponse.json({ message: "Post not found" }, { status: 404 });
+    }
+    if (!(userType === 'page' ? access.isServiceCenter : access.isOwner)) {
+      return NextResponse.json({ message: "Access denied" }, { status: 403 });
     }
 
     // Mark messages as read based on user type

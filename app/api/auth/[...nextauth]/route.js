@@ -18,7 +18,6 @@ const authOptions = {
     async signIn({ user, account, profile }) {
       if (account.provider === "google") {
         try {
-          console.log("Google sign in attempt for:", user.email);
           
           // Check if user already exists with this Google account
           const existingAuthProvider = await db
@@ -28,11 +27,9 @@ const authOptions = {
             .limit(1);
 
           if (existingAuthProvider.length > 0) {
-            console.log("Existing user found");
             return true; // User exists, allow sign in
           }
 
-          console.log("Creating new user for:", user.email);
           
           // New Google user - create account
           await db.transaction(async (tx) => {
@@ -110,7 +107,6 @@ const authOptions = {
               );
             }
             
-            console.log("New user created successfully:", username);
           });
 
           return true;
@@ -123,7 +119,6 @@ const authOptions = {
     },
     
     async redirect({ url, baseUrl }) {
-      console.log("Redirect called with:", { url, baseUrl });
       // Redirect to your custom handler
       return `${baseUrl}/api/auth/google-signin`;
     },
@@ -159,7 +154,7 @@ const authOptions = {
   pages: {
     error: '/auth/error', // Create this page to handle errors better
   },
-  debug: true, // Enable for development
+  debug: process.env.NODE_ENV === 'development',
 }
 
 const handler = NextAuth(authOptions)

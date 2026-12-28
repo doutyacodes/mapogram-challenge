@@ -50,8 +50,6 @@ export async function GET(req) {
   const layerId = url.searchParams.get("layerId");
   if (!layerId) return NextResponse.json({ posts: [], categories: [] });
 
-  console.log("layerId:", layerId, "viewerId:", viewerId);
-  console.log("User info:", { isGuest, viewerId, sessionId, layerId });
 
   // Check layer type
   const layerInfo = await db

@@ -23,6 +23,12 @@ export async function POST(req) {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const userId = decoded.id;
+    if (!userId) {
+      return NextResponse.json(
+        { message: 'Please log in or sign up to follow communities' },
+        { status: 401 }
+      );
+    }
 
     const { community_id, community_role_id } = await req.json();
 

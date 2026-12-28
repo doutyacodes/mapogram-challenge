@@ -47,6 +47,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 // applyGoogleMapsControlStyle removed — using Leaflet
 import PostRegistrationModal from "@/components/map/posts/PostRegistrationModal";
 import StateCategoryContent from "./StateCategoryContent";
+import QrScanner from "@/components/shared/QrScanner";
 import { geojsonBounds, haversineMeters } from "@/utils/map/geometry";
 import { useUserRole } from "@/app/hooks/useUserRole";
 import { createClusterRenderer } from "@/utils/map/createClusterRenderer";
@@ -563,7 +564,8 @@ export default function CommunityView({
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [detailItem, setDetailItem] = useState(null);
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
-  const [qrScanning, setQrScanning] = useState(false);
+  const [qrScanning, setQrScanning] = useState(false); // camera open
+  const [qrChecking, setQrChecking] = useState(false); // scanned code is being checked
   const [qrSuccess, setQrSuccess] = useState(false);
 
   const { user, canCreatePost } = useUserRole();
@@ -714,12 +716,12 @@ export default function CommunityView({
   }, [userPosition, detailItem]);
 
   // Save accept / complete for signed-in users; returns the API result or null
-  const saveProgress = useCallback(async (item, status) => {
+  const saveProgress = useCallback(async (item, status, proof = {}) => {
     if (!progressSignedIn) return null;
     const res = await fetch('/api/challenges/user', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ challenge_id: item.id, status }),
+      body: JSON.stringify({ challenge_id: item.id, status, ...proof }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
@@ -755,25 +757,44 @@ export default function CommunityView({
     }
   }, []);
 
-  // QR verification (simulated scan) completes the challenge and awards its points
-  const handleQrScan = useCallback(async () => {
-    if (!detailItem) return;
-    const item = detailItem;
-    setQrError(null);
-    setQrScanning(true);
-    await new Promise(resolve => setTimeout(resolve, 2500));
-    let points = item.reward_points || 0;
-    try {
-      const result = await saveProgress(item, 'completed');
-      if (result) points = result.pointsEarned || 0;
-    } catch (err) {
-      console.error('Error completing challenge:', err);
-      setQrScanning(false);
-      setQrError(err.message || 'Could not verify. Please try again.');
+  // Open the camera to scan the QR code at the place
+  const startQrScan = useCallback(() => {
+    if (!progressSignedIn) {
+      setQrError('Log in to complete challenges and earn points.');
       return;
     }
-    setEarnedPoints(points);
+    setQrError(null);
+    setQrScanning(true);
+  }, [progressSignedIn]);
+
+  const closeQrModal = useCallback(() => {
     setQrScanning(false);
+    setIsQRModalOpen(false);
+  }, []);
+
+  const handleQrCameraError = useCallback((message) => {
+    setQrScanning(false);
+    setQrError(message);
+  }, []);
+
+  // The server checks the scanned code, completes the challenge and awards its points
+  const handleQrScanned = useCallback(async (qrText) => {
+    setQrScanning(false);
+    if (!detailItem) return;
+    const item = detailItem;
+    setQrChecking(true);
+    let points = 0;
+    try {
+      const result = await saveProgress(item, 'completed', { qr_code: qrText });
+      points = result?.pointsEarned || 0;
+    } catch (err) {
+      console.error('Error completing challenge:', err);
+      setQrError(err.message || 'Could not verify. Please try again.');
+      return;
+    } finally {
+      setQrChecking(false);
+    }
+    setEarnedPoints(points);
     setQrSuccess(true);
     setTimeout(() => {
       setAcceptedItems(prev => prev.filter(i => i.id !== item.id));
@@ -2434,11 +2455,11 @@ export default function CommunityView({
         {/* 3. Center QR Scanning Modal (90% width/height) */}
         {isQRModalOpen && (
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-6">
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-xl" onClick={() => !qrScanning && setIsQRModalOpen(false)} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-xl" onClick={() => !qrScanning && !qrChecking && closeQrModal()} />
             
             <div className="relative w-[90%] max-w-2xl bg-white rounded-[40px] overflow-hidden shadow-2xl animate-in zoom-in duration-300">
                <button 
-                 onClick={() => setIsQRModalOpen(false)}
+                 onClick={closeQrModal}
                  className="absolute top-6 right-6 z-50 bg-gray-100 p-2 rounded-full"
                >
                  <X size={24} />
@@ -2448,7 +2469,7 @@ export default function CommunityView({
                   <h2 className="text-4xl font-black mb-2">Scan QR Code</h2>
                   <p className="text-gray-500 mb-10 font-medium">Position the QR code within the frame to verify</p>
                   
-                  {/* QR Simulation Frame */}
+                  {/* Camera frame */}
                   <div className="relative aspect-square w-full max-w-sm mx-auto mb-10 overflow-hidden rounded-[2rem] border-4 border-dashed border-blue-500/30 p-4">
                     <div className="absolute inset-0 flex items-center justify-center opacity-10">
                       <Cpu size={200} />
@@ -2472,9 +2493,15 @@ export default function CommunityView({
                            <span className="text-xl font-black">+ {earnedPoints} POINTS</span>
                         </div>
                       </div>
+                    ) : qrScanning ? (
+                      <QrScanner
+                        onScan={handleQrScanned}
+                        onError={handleQrCameraError}
+                        className="h-full w-full object-cover rounded-[1.5rem]"
+                      />
                     ) : (
                       <div className="h-full w-full bg-gray-50 flex items-center justify-center text-gray-300">
-                        <Star size={100} className={qrScanning ? 'animate-pulse' : ''} />
+                        <Star size={100} className={qrChecking ? 'animate-pulse' : ''} />
                       </div>
                     )}
                   </div>
@@ -2484,13 +2511,13 @@ export default function CommunityView({
                   )}
                   {!qrSuccess && (
                     <button
-                      onClick={handleQrScan}
-                      disabled={qrScanning}
+                      onClick={startQrScan}
+                      disabled={qrScanning || qrChecking}
                       className={`w-full py-5 rounded-3xl text-xl font-black transition-all ${
-                        qrScanning ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-2xl shadow-blue-200'
+                        qrScanning || qrChecking ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-2xl shadow-blue-200'
                       }`}
                     >
-                      {qrScanning ? 'Verifying...' : 'Simulate QR Scan'}
+                      {qrScanning ? 'Scanning...' : qrChecking ? 'Verifying...' : 'Scan QR Code'}
                     </button>
                   )}
                </div>

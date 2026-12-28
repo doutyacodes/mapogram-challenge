@@ -2,19 +2,18 @@ import { NextResponse } from "next/server";
 import { db } from "@/utils";
 import { USER_COMPLAINT_DETAILS, COMPLAINT_STATUS_LOGS } from "@/utils/schema/community_schema";
 import { eq } from "drizzle-orm";
-import { jwtVerify } from "jose";
+import { getUserId, toId } from "@/lib/session";
+import { canUpdateCityComplaint } from "@/lib/permissions/complaints";
+
+// Statuses an official can set (complaint_status_logs.new_status)
+const STATUSES = ["acknowledged", "in_progress", "resolved", "rejected"];
 
 export async function POST(req) {
   try {
-    // ✅ Get user from token
-    const token = req.cookies.get("user_token")?.value;
-    if (!token) {
+    const userId = getUserId(req);
+    if (!userId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
-
-    const secret = new TextEncoder().encode(process.env.JWT_SECRET);
-    const decoded = await jwtVerify(token, secret);
-    const userId = decoded.payload.id;
 
     // ✅ Parse request body
     const body = await req.json();
@@ -26,6 +25,17 @@ export async function POST(req) {
         { message: "Missing required fields: complaint_id or new_status" },
         { status: 400 }
       );
+    }
+    if (!STATUSES.includes(new_status)) {
+      return NextResponse.json({ message: "Invalid status" }, { status: 400 });
+    }
+
+    const allowed = await canUpdateCityComplaint(toId(complaint_id), userId);
+    if (allowed === null) {
+      return NextResponse.json({ message: "Complaint not found" }, { status: 404 });
+    }
+    if (!allowed) {
+      return NextResponse.json({ message: "Only an official of the assigned department can do this" }, { status: 403 });
     }
 
     // ✅ Perform transaction
