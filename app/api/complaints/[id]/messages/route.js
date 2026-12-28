@@ -1,9 +1,10 @@
 // /app/api/complaints/[id]/messages/route.js
 import { NextResponse } from "next/server";
 import { db } from "@/utils";
-import { POST_CHAT_MESSAGES, USER_POSTS } from "@/utils/schema/schema";
-import { eq, and, desc } from "drizzle-orm";
-import { jwtVerify } from "jose";
+import { POST_CHAT_MESSAGES } from "@/utils/schema/schema";
+import { eq } from "drizzle-orm";
+import { getUserId, toId } from "@/lib/session";
+import { getComplaintAccess } from "@/lib/permissions/complaints";
 
 // GET - Fetch all messages for a complaint post
 export async function GET(req, props) {
@@ -16,31 +17,18 @@ export async function GET(req, props) {
     const userType = searchParams.get('userType') || 'user';
 
     // Get user from token
-    const token = req.cookies.get("user_token")?.value;
-    if (!token) {
+    const userId = getUserId(req);
+    if (!userId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
-
-    const secret = new TextEncoder().encode(process.env.JWT_SECRET);
-    const decoded = await jwtVerify(token, secret);
-    const userId = decoded.payload.id;
     
 
-    // Fetch post to verify access
-    const [post] = await db
-      .select()
-      .from(USER_POSTS)
-      .where(eq(USER_POSTS.id, parseInt(id)))
-      .limit(1);
-
-    if (!post) {
+    // The person who reported it, or someone who runs the service center it was sent to
+    const access = await getComplaintAccess(toId(id), userId);
+    if (!access) {
       return NextResponse.json({ message: "Post not found" }, { status: 404 });
     }
-
-    // Verify user has access (either post owner or service center)
-    const hasAccess = 
-      (userType === 'user' && post.creator_id === userId) ||
-      (userType === 'page'); // Service centers can access all complaints
+    const hasAccess = userType === 'page' ? access.isServiceCenter : access.isOwner;
 
     if (!hasAccess) {
       return NextResponse.json({ message: "Access denied" }, { status: 403 });
@@ -73,15 +61,10 @@ export async function POST(req, props) {
     const { id } = params;
     
     // Get user from token
-    const token = req.cookies.get("user_token")?.value;
-    if (!token) {
+    const userId = getUserId(req);
+    if (!userId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
-
-    const secret = new TextEncoder().encode(process.env.JWT_SECRET);
-    const decoded = await jwtVerify(token, secret);
-    const userId = decoded.payload.id;
-    // const userType = decoded.payload.type || 'user';
 
     // Parse request body
     const body = await req.json();
@@ -94,21 +77,12 @@ export async function POST(req, props) {
       );
     }
 
-    // Fetch post to verify access
-    const [post] = await db
-      .select()
-      .from(USER_POSTS)
-      .where(eq(USER_POSTS.id, parseInt(id)))
-      .limit(1);
-
-    if (!post) {
+    // The person who reported it, or someone who runs the service center it was sent to
+    const access = await getComplaintAccess(toId(id), userId);
+    if (!access) {
       return NextResponse.json({ message: "Post not found" }, { status: 404 });
     }
-
-    // Verify user has access
-    const hasAccess = 
-      (userType === 'user' && post.creator_id === userId) ||
-      (userType === 'page');
+    const hasAccess = userType === 'page' ? access.isServiceCenter : access.isOwner;
 
     if (!hasAccess) {
       return NextResponse.json({ message: "Access denied" }, { status: 403 });

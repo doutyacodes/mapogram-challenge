@@ -1,4 +1,5 @@
 // /api/hyperlocal/obituary/[id]/route.js
+import { deleteNewsImage } from '@/lib/uploadServer';
 import { NextResponse } from 'next/server';
 import { db } from '@/utils/index';
 import { OBITUARIES } from '@/utils/schema/schema';
@@ -9,32 +10,6 @@ import { haversineMeters } from '@/utils/map/geometry';
 // Distance in kilometres (lib/utils never exported a calculateDistance)
 const calculateDistance = (lat1, lng1, lat2, lng2) => haversineMeters(lat1, lng1, lat2, lng2) / 1000;
 
-// Function to delete image from cPanel
-async function deleteImageFromCPanel(filename) {
-  const Client = require('ssh2-sftp-client');
-  const sftp = new Client();
-  try {
-    await sftp.connect({
-      host: '68.178.163.247',
-      port: 22,
-      username: 'devusr',
-      password: 'Wowfyuser#123',
-    });
-    
-    const remotePath = `/home/devusr/public_html/testusr/images/${filename}`;
-    
-    const exists = await sftp.exists(remotePath);
-    if (exists) {
-      await sftp.delete(remotePath);
-      console.log(`Deleted image: ${remotePath}`);
-    }
-  } catch (sftpError) {
-    console.error('SFTP Error:', sftpError);
-    throw sftpError;
-  } finally {
-    await sftp.end();
-  }
-}
 
 export async function PUT(req, props) {
   const params = await props.params;
@@ -147,7 +122,7 @@ export async function PUT(req, props) {
     if (images_to_delete.length > 0) {
       for (const filename of images_to_delete) {
         try {
-          await deleteImageFromCPanel(filename);
+          await deleteNewsImage(filename);
         } catch (error) {
           console.error(`Failed to delete image ${filename}:`, error);
           // Continue with update even if image deletion fails

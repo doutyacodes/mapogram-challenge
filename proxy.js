@@ -154,8 +154,6 @@ import { getToken } from "next-auth/jwt"
 // Next.js 16 renamed Middleware to Proxy (file `proxy.js`, export `proxy`).
 export async function proxy(request) {
   const { pathname } = request.nextUrl;
-  
-  console.log("🔍 MIDDLEWARE FOR:", pathname);
 
   // Skip middleware completely for these routes
   if (
@@ -173,11 +171,8 @@ export async function proxy(request) {
     pathname === '/communities/select' ||
     pathname.startsWith('/communities/invite')
   ) {
-    console.log("✅ SKIPPING middleware for:", pathname);
     return NextResponse.next();
   }
-
-  console.log("🚨 PROCESSING middleware for:", pathname);
 
   // Get token from cookies
   const token = request.cookies.get('user_token')?.value;
@@ -186,12 +181,6 @@ export async function proxy(request) {
   const nextAuthToken = await getToken({ 
     req: request, 
     secret: process.env.NEXTAUTH_SECRET 
-  });
-
-  console.log("🔑 Token status:", { 
-    hasCustomToken: !!token, 
-    hasNextAuthToken: !!nextAuthToken,
-    pathname 
   });
 
   let payload = null;
@@ -204,28 +193,23 @@ export async function proxy(request) {
       const decoded = await jwtVerify(token, secret);
       payload = decoded.payload;
       isValidToken = true;
-      console.log("✅ Valid custom token found");
-    } catch (error) {
-      console.log("❌ Token verification error:", error.message);
+    } catch {
+      // Expired or invalid: treated as no login
     }
   }
 
   // If no custom token but NextAuth session exists
   if (!isValidToken && nextAuthToken) {
-    console.log("🔄 NextAuth session found, redirecting to complete signin");
     const response = NextResponse.redirect(new URL('/api/auth/google-signin', request.url));
     return response;
   }
 
   // Create guest session only for actual pages that need authentication
   if (!isValidToken && !nextAuthToken) {
-    console.log("🚨 CREATING GUEST SESSION FOR:", pathname);
-    
     const { token: guestToken } = await createGuestSession();
     
-    // COMMENTED: Guest redirect to layer onboarding
-    // const response = NextResponse.redirect(new URL('/onboarding/follow', request.url));
-    const response = NextResponse.redirect(new URL('/communities/select', request.url));
+    // Guests can look around the challenge map, so let the page load with the new cookie
+    const response = NextResponse.next();
     response.cookies.set("user_token", guestToken, {
       path: "/",
       httpOnly: true,
@@ -239,8 +223,6 @@ export async function proxy(request) {
 
   // Continue with authenticated user logic
   if (isValidToken) {
-    console.log("✅ Valid token found, payload:", payload);
-
     if (payload.isAdmin) {
       return NextResponse.next();
     }
@@ -261,6 +243,11 @@ export async function proxy(request) {
     //
     //   return NextResponse.redirect(new URL('/layers', request.url));
     // }
+
+    // Guests have nothing to follow with; the map shows them the challenge pages
+    if (payload.isGuest) {
+      return NextResponse.next();
+    }
 
     // For registered users - ONLY COMMUNITIES
     if (isCommunityRoute && pathname !== '/communities/select' && !pathname.startsWith('/communities/invite')) {

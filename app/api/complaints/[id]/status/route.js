@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { db } from '@/utils';
 import { USER_COMPLAINT_POSTS } from '@/utils/schema/complaints_schema';
 import { eq } from 'drizzle-orm';
+import { getUserId, toId } from '@/lib/session';
+import { getComplaintAccess } from '@/lib/permissions/complaints';
 
 export async function PATCH(request, props) {
   const params = await props.params;
@@ -13,6 +15,19 @@ export async function PATCH(request, props) {
     // ✅ Validate ID
     if (!id) {
       return NextResponse.json({ error: 'Complaint ID is required' }, { status: 400 });
+    }
+
+    // Only someone who runs the service center may change the status
+    const userId = getUserId(request);
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+    const access = await getComplaintAccess(toId(id), userId);
+    if (!access) {
+      return NextResponse.json({ error: 'Complaint not found' }, { status: 404 });
+    }
+    if (!access.isServiceCenter) {
+      return NextResponse.json({ error: 'Only the service center can do this' }, { status: 403 });
     }
 
     // ✅ Validate status
@@ -40,7 +55,7 @@ export async function PATCH(request, props) {
     }
 
     // ✅ Update database
-    const result = await db
+    const [result] = await db
       .update(USER_COMPLAINT_POSTS)
       .set(updateData)
       .where(eq(USER_COMPLAINT_POSTS.post_id, parseInt(id)))

@@ -16,6 +16,7 @@ const MapLocationPicker = ({
   latitude,
   longitude,
   onLocationChange,
+  defaultCenter = DEFAULT_CENTER, // shown until a place is chosen
   className = ""
 }) => {
   const [markerPosition, setMarkerPosition] = useState(() => toPosition(latitude, longitude));
@@ -28,7 +29,7 @@ const MapLocationPicker = ({
 
   const initialPosition = toPosition(latitude, longitude);
   const { containerRef, map } = useLeafletMap({
-    center: initialPosition ?? DEFAULT_CENTER,
+    center: initialPosition ?? defaultCenter,
     zoom: initialPosition ? 15 : 10,
     maxZoom: 19,
     zoomControl: 'bottomright',

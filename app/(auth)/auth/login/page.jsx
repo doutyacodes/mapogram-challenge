@@ -267,7 +267,7 @@ function LoginComponent() {
 
               <button
                 type="button"
-                onClick={() => window.location.href = '/onboarding/follow'}
+                onClick={() => window.location.href = '/communities'}
                 className="w-full bg-gray-100 text-gray-700 py-3 px-4 rounded-lg hover:bg-gray-200 focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 transition-colors"
               >
                 Continue as Guest

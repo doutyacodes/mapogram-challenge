@@ -1312,6 +1312,7 @@ import { useRouter } from "next/navigation";
 import PostRegistrationModal from "@/components/map/posts/PostRegistrationModal";
 import { useUserRole } from "@/app/hooks/useUserRole";
 import GlobalApi from "@/app/api/GlobalApi";
+import QrScanner from "@/components/shared/QrScanner";
 import { createClusterRenderer } from "@/utils/map/createClusterRenderer";
 import MapCard from "@/components/map/MapCard";
 import { handleClusterClick } from "@/utils/map/handleClusterClick";
@@ -1426,6 +1427,8 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
   const [showQRModal, setShowQRModal]                       = useState(false);
   const [qrScanning, setQrScanning]                         = useState(false);
   const [qrSuccess, setQRSuccess]                           = useState(false);
+  const [qrChecking, setQrChecking]                         = useState(false);
+  const scannedQrRef = useRef(null); // { id, text } of the last QR code that was right
   const [showUploadModal, setShowUploadModal]               = useState(false);
   const [uploading, setUploading]                           = useState(false);
   const [uploadSuccess, setUploadSuccess]                   = useState(false);
@@ -1592,7 +1595,9 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
         const accepted  = [];
         const completed = new Set();
         data.data.forEach(item => {
-          const markerLike = { ...item.challenge, id: item.challenge.id };
+          const { latitude, longitude } = item.challenge;
+          const position = latitude != null && longitude != null ? { lat: parseFloat(latitude), lng: parseFloat(longitude) } : null;
+          const markerLike = { ...item.challenge, id: item.challenge.id, position };
           if (item.user_challenge.status === 'completed') completed.add(markerLike.id);
           else accepted.push(markerLike);
         });
@@ -2194,6 +2199,75 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
   };
 
   const handleAcceptItem  = (item) => { if (!acceptedItems.find(i => i.id === item.id)) setAcceptedItems(prev => [...prev, item]); setShowDetailModal(false); setActiveCategoryMarker(null); };
+  // The QR code is checked here, and once more when the challenge is completed
+  const handleQrScanned = async (text) => {
+    const item = selectedDetailItem;
+    setQrScanning(false);
+    setQrChecking(true);
+    try {
+      const res = await fetch(`/api/challenges/${item.id}/verify-qr`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qr_code: text }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.message || 'Could not check the QR code');
+        return;
+      }
+      scannedQrRef.current = { id: item.id, text };
+      setQRSuccess(true);
+      setTimeout(() => { setShowQRModal(false); setShowUploadModal(true); setQRSuccess(false); }, 1500);
+    } catch {
+      toast.error('Could not check the QR code');
+    } finally {
+      setQrChecking(false);
+    }
+  };
+
+  // Upload the photo / video, then complete the challenge with its link as proof
+  const handleProofUpload = async (file) => {
+    if (!file) return;
+    const item = selectedDetailItem;
+    const isVideo = file.type.startsWith('video');
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('coverImage', file);
+      formData.append('type', isVideo ? 'video' : 'photo');
+      const upload = await fetch('https://wowfy.in/wowfy_app_codebase/upload.php', { method: 'POST', body: formData });
+      const uploaded = await upload.json();
+      if (!uploaded.success) { toast.error(uploaded.error || 'Upload failed'); return; }
+      const path = String(uploaded.filePath || '');
+      const mediaUrl = /^https?:/.test(path)
+        ? path
+        : `https://wowfy.in/wowfy_app_codebase/${isVideo ? 'videos' : 'photos'}/${encodeURIComponent(path.split('/').pop())}`;
+
+      const res = await fetch('/api/challenges/user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge_id: item.id,
+          status: 'completed',
+          media_url: mediaUrl,
+          media_type: isVideo ? 'video' : 'image',
+          latitude: userLocation?.lat,
+          longitude: userLocation?.lng,
+          qr_code: scannedQrRef.current?.id === item.id ? scannedQrRef.current.text : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { toast.error(data.message || 'Could not complete the challenge'); return; }
+
+      setUploadSuccess(true);
+      setCompletedItemIds(prev => new Set([...prev, item.id]));
+      setAcceptedItems(prev => prev.filter(i => i.id !== item.id));
+      setTimeout(() => { setShowUploadModal(false); setShowDetailModal(false); setUploadSuccess(false); }, 1500);
+    } catch {
+      toast.error('Upload error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleDenyItem    = (itemId) => { setDeniedItemIds(prev => new Set([...prev, itemId])); setShowDetailModal(false); setActiveCategoryMarker(null); };
   const handleShowRoute   = (item) => window.open(`https://www.google.com/maps/dir/?api=1&destination=${item.position.lat},${item.position.lng}`, '_blank');
 
@@ -2296,8 +2370,8 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
         </div>
       )}
 
-      {/* No posts found */}
-      {!isLoading && pageId && postsItems.length === 0 && (
+      {/* No posts found (challenge maps are fine without posts) */}
+      {!isLoading && pageId && !isTourismPage && postsItems.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm z-[5]">
           <div className="text-center p-8 bg-white rounded-lg shadow-lg border border-red-200">
             <h3 className="text-lg font-semibold text-gray-800 mb-2">No Posts Found</h3>
@@ -2468,19 +2542,19 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
                 <div className="text-center text-gray-400 font-black text-[10px] py-4 uppercase tracking-[0.2em]">ITEM COMPLETED</div>
               ) : acceptedItems.find(i => i.id === selectedDetailItem.id) ? (
                 <div className="flex gap-3">
-                  <button onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${selectedDetailItem.position.lat},${selectedDetailItem.position.lng}`, '_blank')} className="flex-1 bg-gray-200 text-gray-700 font-black text-xs py-4 rounded-2xl flex items-center justify-center gap-2">
+                  <button onClick={() => { const target = selectedDetailItem.position || categoryMarkers.find(m => m.id === selectedDetailItem.id)?.position; if (target) window.open(`https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lng}`, '_blank'); }} className="flex-1 bg-gray-200 text-gray-700 font-black text-xs py-4 rounded-2xl flex items-center justify-center gap-2">
                     <Navigation2 size={16} /> ROUTE
                   </button>
                   <button
                     onClick={() => {
                       const inRange = isWithinRadius(selectedDetailItem);
                       if (!inRange) { toast.error("You must be closer to the location to complete this!"); return; }
-                      if (selectedDetailItem.category === 'Food' || selectedDetailItem.category === 'Events') setShowQRModal(true);
+                      if (selectedDetailItem.verification === 'qr') setShowQRModal(true);
                       else setShowUploadModal(true);
                     }}
                     className={`flex-1 font-black text-xs py-4 rounded-2xl flex justify-center items-center shadow-lg transition-all ${isWithinRadius(selectedDetailItem) ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white hover:shadow-xl' : 'bg-gray-200 text-gray-400 cursor-not-allowed border border-gray-300'}`}
                   >
-                    {!isWithinRadius(selectedDetailItem) ? 'TOO FAR AWAY' : (selectedDetailItem.category === 'Food' || selectedDetailItem.category === 'Events' ? 'SCAN QR' : 'UPLOAD MEDIA')}
+                    {!isWithinRadius(selectedDetailItem) ? 'TOO FAR AWAY' : (selectedDetailItem.verification === 'qr' ? 'SCAN QR' : 'UPLOAD MEDIA')}
                   </button>
                 </div>
               ) : deniedItemIds.has(selectedDetailItem.id) ? (
@@ -2512,7 +2586,7 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
       {showQRModal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-6 bg-black/80 backdrop-blur-xl">
           <div className="relative w-full max-w-md bg-white rounded-[3rem] overflow-hidden shadow-2xl p-8 text-center animate-in zoom-in duration-300">
-            <button onClick={() => !qrScanning && setShowQRModal(false)} className="absolute top-6 right-6 p-2 rounded-full bg-gray-100 hover:bg-gray-200 transition-colors">
+            <button onClick={() => { setQrScanning(false); setShowQRModal(false); }} className="absolute top-6 right-6 p-2 rounded-full bg-gray-100 hover:bg-gray-200 transition-colors">
               <X className="w-5 h-5 text-gray-500" />
             </button>
             <h2 className="text-3xl font-black mb-2">Scan QR Code</h2>
@@ -2523,26 +2597,26 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
                   <CheckCircle size={80} className="mb-4" />
                   <p className="font-black text-2xl uppercase tracking-widest">SUCCESS</p>
                 </div>
+              ) : qrScanning ? (
+                <QrScanner
+                  onScan={handleQrScanned}
+                  onError={(message) => { setQrScanning(false); toast.error(message); }}
+                  className="h-full w-full object-cover"
+                />
               ) : (
-                <div className={`transition-opacity duration-300 ${qrScanning ? 'opacity-100' : 'opacity-20'}`}>
-                  <QrCode size={120} className={qrScanning ? 'animate-pulse' : ''} />
+                <div className={`transition-opacity duration-300 ${qrChecking ? 'opacity-100' : 'opacity-20'}`}>
+                  <QrCode size={120} className={qrChecking ? 'animate-pulse' : ''} />
                 </div>
               )}
               {qrScanning && <div className="absolute top-0 left-0 w-full h-1 bg-blue-500 shadow-[0_0_20px_blue] animate-bounce" style={{ top: '50%' }} />}
             </div>
             {!qrSuccess && (
               <button
-                onClick={() => {
-                  setQrScanning(true);
-                  setTimeout(() => {
-                    setQrScanning(false); setQRSuccess(true);
-                    setTimeout(() => { setShowQRModal(false); setShowUploadModal(true); setQRSuccess(false); }, 1500);
-                  }, 2000);
-                }}
-                disabled={qrScanning}
+                onClick={() => setQrScanning(true)}
+                disabled={qrScanning || qrChecking}
                 className="w-full bg-blue-600 text-white font-black py-5 rounded-3xl text-lg hover:bg-blue-700 transition-all disabled:bg-gray-100 disabled:text-gray-400"
               >
-                {qrScanning ? 'VERIFYING...' : 'SIMULATE SCAN'}
+                {qrScanning ? 'SCANNING...' : qrChecking ? 'VERIFYING...' : 'SCAN'}
               </button>
             )}
           </div>
@@ -2568,25 +2642,7 @@ export default function PageView({pageId, isOwner, selectedDistrict, setSelected
                 <label className="cursor-pointer w-full h-full flex flex-col items-center justify-center transition-opacity duration-300">
                   <input
                     type="file" className="hidden" accept="image/*,video/*"
-                    onChange={async (e) => {
-                      const file = e.target.files[0];
-                      if (!file) return;
-                      setUploading(true);
-                      const formData = new FormData();
-                      formData.append('coverImage', file);
-                      formData.append('type', file.type.startsWith('video') ? 'video' : 'photo');
-                      try {
-                        const res    = await fetch('https://wowfy.in/wowfy_app_codebase/upload.php', { method: 'POST', body: formData });
-                        const result = await res.json();
-                        if (result.success) {
-                          setUploadSuccess(true);
-                          fetch('/api/challenges/user', { method: 'POST', body: JSON.stringify({ challenge_id: selectedDetailItem.id, status: 'completed' }) });
-                          setCompletedItemIds(prev => new Set([...prev, selectedDetailItem.id]));
-                          setAcceptedItems(prev => prev.filter(i => i.id !== selectedDetailItem.id));
-                          setTimeout(() => { setShowUploadModal(false); setShowDetailModal(false); setUploadSuccess(false); }, 1500);
-                        } else { toast.error(result.error || "Upload failed"); }
-                      } catch { toast.error("Upload error"); } finally { setUploading(false); }
-                    }}
+                    onChange={(e) => handleProofUpload(e.target.files[0])}
                   />
                   <div className={`transition-opacity duration-300 ${uploading ? 'opacity-100 animate-pulse text-indigo-500' : 'opacity-60 text-gray-500'} flex flex-col items-center justify-center`}>
                     <svg className="w-16 h-16 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>

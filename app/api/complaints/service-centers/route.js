@@ -29,7 +29,6 @@ export async function GET(req) {
       return NextResponse.json({ success: false, message: "Brand ID and Product ID required" }, { status: 400 });
     }
 
-    console.log('Fetching service centers for:', { brandId, productId, userLat, userLng });
 
     // First, find service centers that support this brand
     const brandServiceCenters = await db

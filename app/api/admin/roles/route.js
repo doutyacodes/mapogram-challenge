@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/utils";
 import { USER_ROLES } from "@/utils/schema/community_schema";
+import { withSuperAdmin } from "@/lib/adminSession";
 
-export async function GET() {
+export const GET = withSuperAdmin(async () => {
   try {
     const roles = await db
       .select({
@@ -20,4 +21,4 @@ export async function GET() {
       { status: 500 }
     );
   }
-}
+});

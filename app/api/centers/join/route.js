@@ -50,7 +50,7 @@ export async function POST(req) {
     const memberRole = await db
       .select()
       .from(PAGE_ROLES)
-      .where(eq(PAGE_ROLES.name, 'Member'))
+      .where(and(eq(PAGE_ROLES.page_id, pageId), eq(PAGE_ROLES.name, 'Member')))
       .limit(1);
 
     if (memberRole.length === 0) {

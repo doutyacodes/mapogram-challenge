@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { clearNextAuthSession } from '@/lib/session';
 
 export async function GET() {
   const response = NextResponse.json({ message: "Logged out" });
@@ -10,6 +11,7 @@ export async function GET() {
     path: '/',
     expires: new Date(0)
   });
+  clearNextAuthSession(response);
 
   return response;
 }

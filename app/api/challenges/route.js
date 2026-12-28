@@ -12,10 +12,12 @@ import {
   STORES,
   CHALLENGE_STORES,
   PAGES,
+  PAGE_TYPES,
   REWARDS
 } from "@/utils/schema/schema";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { PUBLIC_CHALLENGE_COLUMNS, verificationMethod } from "@/utils/challengePages";
 
 export async function GET(req) {
   try {
@@ -25,49 +27,24 @@ export async function GET(req) {
     const challengeId = searchParams.get('challenge_id');
 
     // 1. Fetch base challenges
-    let query = db.select({
-      challenge: CHALLENGES,
-      district_name: DISTRICTS.name,
-      page_name: PAGES.name
-    })
-    .from(CHALLENGES)
-    .leftJoin(DISTRICTS, eq(CHALLENGES.district_id, DISTRICTS.id))
-    .leftJoin(PAGES, eq(CHALLENGES.page_id, PAGES.id))
-    .where(eq(CHALLENGES.is_active, true));
+    const active = eq(CHALLENGES.is_active, true);
+    let where = active;
+    if (districtId) where = and(active, eq(CHALLENGES.district_id, parseInt(districtId)));
+    else if (pageId) where = and(active, eq(CHALLENGES.page_id, parseInt(pageId)));
+    else if (challengeId) where = eq(CHALLENGES.id, parseInt(challengeId));
 
-    if (districtId) {
-      query = db.select({
-        challenge: CHALLENGES,
+    const challengesRows = await db
+      .select({
+        challenge: PUBLIC_CHALLENGE_COLUMNS,
         district_name: DISTRICTS.name,
-        page_name: PAGES.name
+        page_name: PAGES.name,
+        page_category: PAGE_TYPES.category,
       })
       .from(CHALLENGES)
       .leftJoin(DISTRICTS, eq(CHALLENGES.district_id, DISTRICTS.id))
       .leftJoin(PAGES, eq(CHALLENGES.page_id, PAGES.id))
-      .where(and(eq(CHALLENGES.is_active, true), eq(CHALLENGES.district_id, parseInt(districtId))));
-    } else if (pageId) {
-      query = db.select({
-        challenge: CHALLENGES,
-        district_name: DISTRICTS.name,
-        page_name: PAGES.name
-      })
-      .from(CHALLENGES)
-      .leftJoin(DISTRICTS, eq(CHALLENGES.district_id, DISTRICTS.id))
-      .leftJoin(PAGES, eq(CHALLENGES.page_id, PAGES.id))
-      .where(and(eq(CHALLENGES.is_active, true), eq(CHALLENGES.page_id, parseInt(pageId))));
-    } else if (challengeId) {
-       query = db.select({
-        challenge: CHALLENGES,
-        district_name: DISTRICTS.name,
-        page_name: PAGES.name
-      })
-      .from(CHALLENGES)
-      .leftJoin(DISTRICTS, eq(CHALLENGES.district_id, DISTRICTS.id))
-      .leftJoin(PAGES, eq(CHALLENGES.page_id, PAGES.id))
-      .where(eq(CHALLENGES.id, parseInt(challengeId)));
-    }
-
-    const challengesRows = await query;
+      .leftJoin(PAGE_TYPES, eq(PAGES.page_type_id, PAGE_TYPES.id))
+      .where(where);
 
     if (!challengesRows || challengesRows.length === 0) {
       return NextResponse.json({ success: true, data: [] });
@@ -116,12 +93,15 @@ export async function GET(req) {
       const questionIds = allQuestions.map(q => q.id);
       
       if (questionIds.length > 0) {
-        allAnswers = await db.select().from(ANSWERS).where(inArray(ANSWERS.question_id, questionIds));
+        // is_correct stays on the server: sending it would give the quiz away
+        allAnswers = await db
+          .select({ id: ANSWERS.id, question_id: ANSWERS.question_id, answer_text: ANSWERS.answer_text })
+          .from(ANSWERS).where(inArray(ANSWERS.question_id, questionIds));
       }
     }
 
     // 5. Structure the final JSON response
-    const enrichedChallenges = challengesRows.map(({ challenge, district_name, page_name }) => {
+    const enrichedChallenges = challengesRows.map(({ challenge, district_name, page_name, page_category }) => {
       
       // Get challenge media
       const media = allMedia.filter(m => m.challenge_id === challenge.id);
@@ -165,6 +145,7 @@ export async function GET(req) {
         longitude,
         district_name,
         page_name,
+        verification: verificationMethod(challenge, page_category),
         media,
         tasks,
         stores,

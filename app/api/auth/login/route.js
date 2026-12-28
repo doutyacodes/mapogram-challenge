@@ -54,7 +54,8 @@ export async function POST(req) {
     const foundUser = user[0];
 
     // Verify password
-    const isPasswordValid = await compare(password, foundUser.password);
+    // Google accounts have no password
+    const isPasswordValid = Boolean(foundUser.password) && (await compare(password, foundUser.password));
 
     if (!isPasswordValid) {
       return NextResponse.json(

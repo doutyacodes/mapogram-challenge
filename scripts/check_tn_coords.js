@@ -1,13 +1,7 @@
-const mysql = require('mysql2/promise');
+const { connect } = require('./db');
 
 async function checkCoords() {
-  const c = await mysql.createConnection({
-    host: '68.178.163.247', 
-    user:'devuser_mapogram_challenges', 
-    database:'devuser_mapogram_challenges', 
-    password:'devuser_mapogram_challenges', 
-    port: 3306
-  });
+  const c = await connect();
 
   try {
     const [rows] = await c.execute(`

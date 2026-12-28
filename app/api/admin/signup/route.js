@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { hash } from "bcryptjs";
-import jwt from "jsonwebtoken";
 import { db } from "@/utils";
 import { USER_DETAILS } from "@/utils/schema/schema";
 import { USER_ROLES, USER_ENTITIES, USER_COMPANIES } from "@/utils/schema/community_schema";
 import { eq, or } from "drizzle-orm";
+import { withSuperAdmin } from "@/lib/adminSession";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
-
-export async function POST(req) {
+// Creates a record in the old user_details table. Super admins only. It does not log
+// anyone in: ids in user_details are not ids in users.
+export const POST = withSuperAdmin(async (req) => {
   try {
     const { name, username, password, mobile, profile_image_url, role, companyData } = await req.json();
 
@@ -68,7 +68,6 @@ export async function POST(req) {
         { status: 400 }
       );
     }
-    console.log("role got",role)
     // Hash the password
     const hashedPassword = await hash(password, 10);
 
@@ -169,24 +168,8 @@ export async function POST(req) {
       };
     });
 
-    // Generate JWT token with user info
-    const token = jwt.sign(
-      { 
-        id: result.user.id,
-        username: result.user.username,
-        name: result.user.name,
-        profile_image_url: result.user.profile_image_url,
-        role: result.user.role,
-        isAdmin: true, // Flag for admin users
-        isFirstTime: false, // Admins typically don't need first-time flow
-        department: result.user.department,
-      },
-      JWT_SECRET
-    );
-    
-    const response = NextResponse.json(
+    return NextResponse.json(
       {
-        token,
         user: {
           id: result.user.id,
           username: result.user.username,
@@ -199,15 +182,6 @@ export async function POST(req) {
       { status: 201 }
     );
 
-    response.cookies.set("user_token", token, {
-      path: "/",
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-    });
-
-    return response;
 
   } catch (error) {
     console.error("Admin signup error:", error);
@@ -216,4 +190,4 @@ export async function POST(req) {
       { status: 500 }
     );
   }
-}
+});

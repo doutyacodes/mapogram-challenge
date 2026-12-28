@@ -9,9 +9,13 @@ import {
 } from "@/utils/schema/community_schema";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { requireOfficialAdmin } from "@/lib/permissions/admin";
 
 export async function GET(req) {
   try {
+    const admin = await requireOfficialAdmin(req);
+    if (admin.response) return admin.response;
+
     const { searchParams } = new URL(req.url);
     const communityId = searchParams.get("communityId");
 

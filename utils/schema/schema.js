@@ -536,6 +536,30 @@ export const CHALLENGES = mysqlTable("challenges", {
   longitude: decimal("longitude", { precision: 10, scale: 7 }),
   radius_meters: int("radius_meters").default(20),
   created_at: timestamp("created_at").defaultNow(),
+  // Admin who added it in the admin panel. NULL: added before this was recorded.
+  created_by: int("created_by").references(() => USERS.id, { onDelete: 'set null' }),
+});
+
+// The secret inside a challenge's printed QR code. Kept out of `challenges` so that no
+// public query can return it. Replacing the code makes the old printout stop working.
+export const CHALLENGE_QR_CODES = mysqlTable("challenge_qr_codes", {
+  challenge_id: int("challenge_id").primaryKey().references(() => CHALLENGES.id, { onDelete: 'cascade' }),
+  code: varchar("code", { length: 64 }).notNull(),
+  created_by: int("created_by").references(() => USERS.id, { onDelete: 'set null' }),
+  created_at: timestamp("created_at").defaultNow(),
+});
+
+// Email + password for the admin panel (/admin). Separate from the app login, and the
+// linked user must still have the super_admin role.
+export const ADMIN_LOGINS = mysqlTable("admin_logins", {
+  id: int("id").primaryKey().autoincrement(),
+  user_id: int("user_id").notNull().unique().references(() => USERS.id, { onDelete: 'cascade' }),
+  email: varchar("email", { length: 190 }).notNull().unique(),
+  password_hash: varchar("password_hash", { length: 255 }).notNull(),
+  failed_attempts: int("failed_attempts").notNull().default(0),
+  locked_until: datetime("locked_until"),
+  last_login_at: datetime("last_login_at"),
+  created_at: timestamp("created_at").defaultNow(),
 });
 
 export const CHALLENGE_MEDIA = mysqlTable("challenge_media", {
