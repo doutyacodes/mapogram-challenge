@@ -1,0 +1,773 @@
+MAPOGRAM CHALLENGES - DOCUMENTATION
+Date: 28 December 2026
+
+Contents
+  1. Flow of the app, with API calls
+  2. Database tables: what we store and where we use it
+  3. User information we store
+
+Based on reading the code and counting rows in the database on the date
+above. ":id" and ":code" stand for a value.
+
+
+======================================================================
+1. FLOW OF THE APP
+======================================================================
+
+1.1 MAIN FLOW
+-------------
+
+ 1. Open the site
+    "/" redirects to /communities.
+
+ 2. Access check (proxy.js)
+    - No login: the visitor gets a guest cookie for 24 hours and goes to
+      the map. Guests can look around but cannot save progress.
+    - Logged in but following no community: also sent to
+      /communities/select.
+    - Logged in and following a community: goes to the map.
+
+ 3. Sign up or log in
+    With username and password, or with Google. The server sets a login
+    cookie called user_token. It lasts 7 days, or 30 days with
+    "remember me".
+
+ 4. Choose a community (/communities/select)
+    Logged-in users pick at least one community and a role in it.
+    Guests skip this step; following a community needs an account.
+
+ 5. Challenge map (/communities)
+    Opens on the first challenge page (Kerala) unless the web address
+    contains a communityId.
+
+ 6. Find a challenge
+    Tap a district, then a category (Challenges, Places, Food, Activity,
+    Events), then a marker, then the card. The detail panel has three
+    tabs: Rules, People, Leaderboard.
+
+ 7. Accept or Hide
+    - Accept saves the challenge for the user, then shows "Show Route"
+      (opens Google Maps) and "Scan QR".
+    - Hide is saved only in that browser. No API call is made.
+
+ 8. Complete
+    "Scan QR" opens the camera. The server checks that the code belongs
+    to this challenge, marks it completed and adds its points once.
+    Each challenge's QR code is printed from the admin panel and placed
+    at the location. A challenge without a printed code cannot be
+    completed yet.
+
+
+1.2 API CALLS IN THE MAIN FLOW
+------------------------------
+
+Every page
+  GET   /api/user/profile                    current user, page or guest
+  GET   /api/auth/session                    Google login session (NextAuth)
+
+Top navigation bar
+  GET   /api/communities/followed            communities the user follows
+  GET   /api/communities/:id/check-post-creation   can users post here
+  GET   /api/search                          search box
+  POST  /api/communities/follow              follow from search results
+  GET   /api/communities/community-type/:id/roles  roles to choose from
+  GET   /api/user/community/followed-communities   "Communities" list
+  GET   /api/user/followed-layers            "Layers" list
+  GET   /api/auth/logout                     log out
+
+Sign up
+  GET   /api/username/check                  is the username free
+  POST  wowfy.in/newsonmap/upload.php        profile picture upload
+  POST  /api/auth/signup                     create account and log in
+
+Log in
+  POST  /api/auth/login                      username and password
+  GET/POST /api/auth/[...nextauth]           Google login (NextAuth)
+  GET   /api/auth/google-signin              sets our login cookie
+
+Choose a community
+  GET   /api/communities                     open communities
+  GET   /api/communities/community-type/:id/roles  roles to choose from
+  POST  /api/communities/follow              save choice, renew login
+
+Challenge map
+  GET   /api/user/community/followed-communities   challenge pages first
+  GET   /api/user/me                         logged-in user
+  GET   /api/challenge-pages/:id             page details, district outlines
+  GET   /api/challenge-pages/:id/progress    accepted, completed, points
+  GET   /api/challenge-pages/:id/items       items of the tapped district
+  GET   /api/challenges/:id/activity         People and Leaderboard tabs
+  POST  /api/challenges/user                 accept, or complete with the
+                                             scanned QR code
+  POST  /api/challenges/people/:id/like      like a person's entry
+
+
+1.2b ADMIN PANEL (/admin)
+-------------------------
+
+Only super admins can log in, at /admin/login, with an email and
+password. It uses its own login cookie (admin_token, 8 hours). After 5
+wrong passwords the login is locked for 15 minutes.
+
+The panel lists all challenges, creates and edits them, switches them on
+or off, prints their QR codes, and adds districts to a page. It records
+who created each challenge.
+
+  POST  /api/admin/auth/login
+  POST  /api/admin/auth/logout
+  POST  /api/admin/auth/password             change password
+  GET   /api/admin/pages                     pages to choose from
+  GET   /api/admin/pages/:id/districts
+  POST  /api/admin/pages/:id/districts       add a district
+  GET   /api/admin/challenges                list and search
+  POST  /api/admin/challenges                create
+  PATCH /api/admin/challenges/:id            edit, switch on or off
+  GET   /api/admin/challenges/:id/qr         QR code
+  POST  /api/admin/challenges/:id/qr         replace the QR code
+  GET   /api/search-districts                find a district outline
+  POST  wowfy.in/newsonmap/upload.php        image upload
+
+
+1.3 API CALLS ON THE OTHER PAGES
+--------------------------------
+
+/page/:id   (page view, and the older challenge map)
+  GET   /api/page/is-admin
+  GET   /api/page                            posts of the page
+  GET   /api/page/:id                        page header
+  GET   /api/page/:id/admin-status
+  GET   /api/page/districts                  districts of the page
+  GET   /api/challenges                      challenges of a district
+  GET   /api/challenges/user                 user's challenges
+  POST  /api/challenges/user                 accept or complete
+  POST  /api/posts/like
+  POST  /api/challenges/:id/verify-qr        check a scanned QR code
+  POST  wowfy.in/wowfy_app_codebase/upload.php   proof photo or video
+  Here the user must be near the place and upload a photo or video. Food
+  and Events also need the QR code. The server checks the distance and
+  the code, and saves the link to the uploaded file.
+
+/communities   (normal communities)
+  GET   /api/communities/:id/geofence        boundary
+  GET   /api/communities/:id/type
+  GET   /api/communities/:id/roles
+  GET   /api/communities/:id/admin-check     is the user a community admin
+  GET   /api/communities/:id/members/count
+  GET   /api/communities/:id/user-permissions
+  POST  /api/communities/join-infrastructure
+  GET   /api/communities/:id/requests        join requests
+  PATCH /api/communities/requests/:id        approve or reject
+  GET   /api/communities/search
+  POST  /api/communities/follow-community
+  GET   /api/communities/departments
+  GET   /api/communities/post                posts
+  GET   /api/communities/post/categories
+  POST  /api/communities/post/create
+  POST  /api/communities/post/create-infrastructure
+  POST  /api/communities/post/like
+  GET   /api/user/entities                   post as yourself or a company
+  GET   /api/skills
+  GET   /api/education-qualifications
+  Infrastructure communities also use the issue calls under /centers/:id.
+
+/communities/invite/:code
+  GET   /api/communities/invite/:code        show the invite
+  POST  /api/communities/invite/:code        join
+
+/layers/:id
+  GET   /api/layer                           posts of the layer
+  GET   /api/layer/:id                       layer header
+  GET   /api/layer/type
+  GET   /api/layer/filter-options
+  GET   /api/classifieds                     posts of the Classifieds layer
+  GET   /api/classifieds/filter-options
+  POST  /api/posts/like
+  POST  /api/posts/track-view
+
+/home
+  GET   /api/home                            posts near the user
+  GET   /api/layer/type
+  GET   /api/layer/filter-options
+  GET   /api/classifieds/filter-options
+  POST  /api/posts/like
+  POST  /api/posts/track-view
+
+/profile/:id
+  GET    /api/user/me
+  GET    /api/profile/:id
+  GET    /api/profile/posts
+  POST   /api/posts/like
+  GET    /api/friends/:id/status
+  GET    /api/friends/:id/count
+  POST   /api/friends/request/:id            send a friend request
+  POST   /api/friends/request/:id/accept
+  DELETE /api/friends/:id/unfriend
+
+/centers/:id
+  GET   /api/page/is-admin
+  GET   /api/page/:id
+  GET   /api/centers                         posts of the center
+  GET   /api/centers/:id/geofence
+  GET   /api/centers/:id/members
+  GET   /api/centers/:id/members/count
+  GET   /api/centers/:id/user-role
+  GET   /api/centers/access-status
+  POST  /api/centers/join
+  PATCH /api/centers/issues/:id/assign
+  PATCH /api/centers/issues/:id/assign-self
+  PATCH /api/centers/issues/:id/unassign
+  PATCH /api/centers/issues/:id/status
+  PATCH /api/centers/issues/:id/confirm
+  GET   /api/user/:id                        person an issue is assigned to
+
+/onboarding/follow   ("Continue as Guest" opens this)
+  GET   /api/onboarding/follow
+  POST  /api/onboarding/follow
+  POST  /api/auth/update-guest-token
+  GET   /api/search
+
+/nearby-news and the pages under it
+  GET    /api/nearby-news/map                map
+  GET    /api/nearby-news                    the user's own posts
+  POST   /api/nearby-news                    create news
+  GET    /api/nearby-news/categories
+  GET    /api/nearby-news/article/:id
+  GET    /api/nearby-news/edit/:id
+  PUT    /api/nearby-news/:id
+  DELETE /api/nearby-news/:id
+  POST   /api/nearby-news/classified
+  GET    /api/nearby-news/classified/:id
+  PUT    /api/nearby-news/classified/:id
+  POST   /api/nearby-news/obituary
+  PUT    /api/nearby-news/obituary/:id
+  POST   wowfy.in/testusr/upload.php         image upload
+
+/about-us and /contact-us
+  No API calls of their own.
+
+Follow button on pages and layers
+  POST   /api/follow/page/:id
+  DELETE /api/follow/page/:id
+  POST   /api/follow/layer/:id
+  DELETE /api/follow/layer/:id
+  GET    /api/follow/:type/:id/status
+  GET    /api/follow/:type/:id/count
+
+Post cards on the maps
+  POST  /api/posts/:id/apply                 apply or register
+  GET   /api/complaints/:id/messages         complaint chat
+  POST  /api/complaints/:id/messages
+  PATCH /api/complaints/:id/messages/mark-read
+  PATCH /api/complaints/:id/status
+  PATCH /api/complaints/:id/confirm
+  POST  /api/complaints/update-status
+
+Create button
+  Story, post or event
+    GET   /api/profile/posts/categories
+    GET   /api/profile/posts/layers
+    GET   /api/profile/users/search          tag people
+    POST  /api/profile/posts/create
+  Classified ad
+    GET   /api/classifieds/categories
+    GET   /api/classifieds/subcategories
+    GET   /api/classifieds/vehicle-brands
+    GET   /api/classifieds/vehicle-models
+    GET   /api/classifieds/electronics-brands
+    POST  /api/classifieds/create
+  Product complaint
+    GET   /api/complaints/categories
+    GET   /api/complaints/brands
+    GET   /api/complaints/products
+    GET   /api/complaints/service-centers
+    POST  /api/complaints/create
+
+
+1.4 WHO MAY CALL PROTECTED ROUTES
+---------------------------------
+
+  Create official users, add them to communities   super or official admin
+  Assign or unassign a center issue                center admin
+  Change a center issue's status                   center admin, or the
+                                                   person assigned to it
+  Confirm a center issue                           person who reported it
+  Product complaint chat                           person who reported it,
+                                                   or its service center
+  Change a product complaint's status              its service center
+  Confirm a product complaint                      person who reported it
+  Change a city complaint's status                 official of the
+                                                   assigned department
+
+
+1.5 FORMS IN THE CODE THAT NO BUTTON OPENS
+------------------------------------------
+
+Create official user
+  GET   /api/communities/admin/communities
+  GET   /api/communities/admin/community-roles
+  POST  /api/communities/admin/create-official-user
+  POST  /api/communities/admin/add-user-to-community
+
+Create community
+  GET   /api/community-types
+  GET   /api/departments
+  POST  /api/communities
+
+Create page
+  GET   /api/page-types
+  GET   /api/brands
+  GET   /api/products
+  POST  /api/page/create
+
+Switch account, and posting as a page (needs the account switch)
+  GET   /api/user/accounts
+  GET   /api/page/:id/post-templates
+  GET   /api/page/posts/categories
+  GET   /api/page/posts/layers
+  GET   /api/page/posts/languages
+  POST  /api/page/posts/create
+
+Company details
+  GET   /api/user/community/companies
+  POST  /api/user/community/companies
+  POST  /api/user/community/complete-requirement
+
+Bottom bar
+  GET   /api/user/bottom-bar
+  PUT   /api/user/bottom-bar
+
+
+1.6 API ROUTES THAT NO SCREEN CALLS
+-----------------------------------
+
+  /api/admin/companies                 /api/admin/roles
+  /api/admin/signup                    /api/auth/google-callback
+  /api/centers/search                  /api/centers/user
+  /api/communities/community-type-roles
+  /api/communities/join                /api/communities/join/:code
+  /api/communities/user-status         /api/follow/:type/:id
+  /api/friends/list                    /api/friends/requests
+  /api/friends/requests/:id            /api/friends/requests/count
+  /api/layer/available-layers          /api/news/:id
+  /api/news/english                    /api/news/languages
+  /api/news/map                        /api/news/track-view
+  /api/news/trending                   /api/news/user-location
+  /api/notifications                   /api/notifications/actions
+  /api/notifications/mark-all-read     /api/page/members/count
+  /api/page/posts/validate-url         /api/posts/categories
+  /api/posts/create                    /api/user/centers
+  /api/user/community/community-requirements
+  /api/user/follows                    /api/verifyToken
+
+
+1.7 OUTSIDE SERVICES
+--------------------
+
+  Google                    login
+  wowfy.in                  image and video uploads
+  OpenStreetMap, ArcGIS     map and satellite images
+  Photon                    place search
+  Nominatim                 district search and outlines
+  Google Maps               directions ("Show Route")
+  Plausible                 visitor statistics
+
+
+======================================================================
+2. DATABASE TABLES
+======================================================================
+
+The database is MySQL and has 133 tables. This app's code defines 122.
+The number in brackets is the row count on 28 December 2026.
+
+2.1 CHALLENGES
+--------------
+
+pages (42)
+  Stores:  page name, username, type, owner. 7 are challenge pages.
+  Used in: challenge map, page view, search, community list.
+page_profiles (130)
+  Stores:  page bio, picture, logo, website, location.
+  Used in: map header, page view, search.
+page_types (54)
+  Stores:  kinds of page. The category "challenge_page" puts a page on
+           the challenge map.
+  Used in: challenge map, page view, search.
+districts (199)
+  Stores:  district name, centre point and outline of each page.
+  Used in: outlines on the challenge maps.
+challenges (4299)
+  Stores:  title, description, category, points, location, card details,
+           number of participants, and the admin who created it
+           (empty for challenges added before 28 December 2026).
+  Used in: markers, cards, detail panel, admin panel.
+challenge_media (4297)
+  Stores:  images of each challenge.
+  Used in: cards and detail panel.
+challenge_qr_codes (0)
+  Stores:  the secret code inside each challenge's printed QR code.
+  Used in: admin panel, checking a scan.
+user_challenges (1)
+  Stores:  user, challenge, status, points earned, start and end date.
+  Used in: accept, complete, total points, leaderboard.
+people_data (0)
+  Stores:  who completed a challenge, and the number of likes.
+  Used in: People tab.
+people_media (0)
+  Stores:  proof image and caption of a completed challenge.
+  Used in: People tab.
+people_likes (0)
+  Stores:  who liked a People entry.
+  Used in: People tab.
+
+Loaded by GET /api/challenges, but not shown on any screen:
+  tasks (31)              steps inside a challenge
+  task_media (30)         images and videos of a task
+  task_map (26)           place a task must be done at
+  task_pedometer (2)      step-count goals
+  questions (8)           quiz questions
+  answers (24)            quiz answers, and which one is correct
+  stores (5)              shops: name, location, phone
+  challenge_stores (5)    which shops belong to a challenge
+  rewards (0)             rewards and coupon codes
+
+Not used by the app yet:
+  task_relations (30)     order of tasks in a challenge
+  user_tasks (0)          a user's progress in each task
+  my_rewards (0)          rewards a user has claimed
+  reward_bank (0)         a user's total points
+  xp_bank (0)             a user's XP and level
+  xp_history (0)          log of XP earned
+
+
+2.2 USERS AND ACCOUNTS
+----------------------
+
+users (53)
+  Stores:  name, username, encrypted password, role, joined date.
+  Used in: signup, login, and wherever a person's name is shown.
+user_profiles (51)
+  Stores:  bio and profile picture link.
+  Used in: profile, posts, People tab, leaderboard.
+roles (4)
+  Stores:  super_admin, official_admin, user, official_user.
+  Used in: login and permission checks.
+admin_logins (1)
+  Stores:  email and encrypted password for the admin panel, wrong
+           attempts, last login.
+  Used in: admin panel login.
+auth_providers (4)
+  Stores:  Google account ID linked to a user.
+  Used in: Google login.
+usernames (141)
+  Stores:  every username taken by a user or a page.
+  Used in: signup and page creation.
+user_entities (59)
+  Stores:  who a user can post as: themselves, a company, a restaurant.
+  Used in: community posts.
+user_companies (2)
+  Stores:  company name, description, logo, website.
+  Used in: community posts.
+user_restaurants (0)
+  Stores:  restaurant name, description, location, image.
+  Used in: community posts (read only).
+
+
+2.3 PAGES AND CENTERS
+---------------------
+
+page_admins (40)
+  Stores:  owners and admins of each page.
+  Used in: page admin check, account list.
+page_members (12)
+  Stores:  members of a center, their role, approved or not.
+  Used in: centers.
+page_roles (26)
+  Stores:  roles in a center, such as Admin, Member, Security Team.
+  Used in: centers.
+page_geofences (1)
+  Stores:  boundary of a center.
+  Used in: center map.
+page_role_category_map (25)
+  Stores:  which post categories each center role sees.
+  Used in: centers.
+page_type_category_permissions (245)
+  Stores:  which post categories each page type can use.
+  Used in: page posts.
+
+
+2.4 COMMUNITIES
+---------------
+
+communities (15)
+  Stores:  name, description, image, type, open or closed, invite code,
+           creator.
+  Used in: community list, search, invites, community map.
+community_types (9)
+  Stores:  kinds of community, such as Tech, Private Group, District.
+  Used in: community list and permission checks.
+community_type_roles (31)
+  Stores:  roles a person can choose, such as Student or Citizen.
+  Used in: choosing a community.
+user_community_follow (63)
+  Stores:  who follows which community, role, approved or pending.
+  Used in: access check, community list, join requests.
+community_members (2)
+  Stores:  members of a community and their role.
+  Used in: community list, infrastructure communities.
+community_roles (3)
+  Stores:  roles inside one community.
+  Used in: infrastructure communities.
+community_moderators (9)
+  Stores:  admins of each community.
+  Used in: approving join requests.
+community_geofences (4)
+  Stores:  community boundary.
+  Used in: community map.
+community_role_requirements (4)
+  Stores:  details a role must fill in, such as company details.
+  Used in: community posts.
+community_role_category_map (23)
+  Stores:  which post categories each community role sees.
+  Used in: infrastructure communities.
+community_post_categories (37)
+  Stores:  post categories of each community type.
+  Used in: community posts.
+departments (10)
+  Stores:  government departments.
+  Used in: city complaints.
+community_departments (30)
+  Stores:  departments of each district community.
+  Used in: city complaints.
+department_role_map (10)
+  Stores:  which official role belongs to which department.
+  Used in: community posts, for officials.
+
+
+2.5 COMMUNITY POSTS
+-------------------
+
+All are used on the community map and in its "Create Post" form.
+
+  community_posts (11)                   title, text, image, location, author
+  community_post_images (0)              extra images
+  community_post_likes (0)               who liked a post
+  community_post_issue_details (1)       issue status, place, assigned person
+  community_event_details (0)            event type, name, date, link
+  community_product_launch_details (0)   product name, launch date, link
+  community_job_details (0)              job type, pay, deadline, link
+  community_job_skills_map (0)           skills a job needs
+  community_job_education_map (0)        education a job needs
+  community_job_experience (0)           years of experience a job needs
+  user_complaint_details (4)             city complaint status and severity
+  complaint_departments (8)              departments a complaint is sent to
+  complaint_status_logs (8)              who changed a status, and remarks
+
+
+2.6 POSTS BY USERS AND PAGES
+----------------------------
+
+user_posts (26)
+  Stores:  title, text, image, location, category, author.
+  Used in: layers, home, profile, page and center maps.
+post_images (13)
+  Stores:  extra images of a post.
+  Used in: complaints, page, center and profile posts.
+post_tags (1)
+  Stores:  people and pages tagged in a post.
+  Used in: layers, page and profile posts.
+post_layer_map (9)
+  Stores:  which layer a post appears in.
+  Used in: layers, home, classifieds.
+user_post_likes (10)
+  Stores:  who liked a post.
+  Used in: like button.
+user_post_views (43)
+  Stores:  who viewed a post, and when.
+  Used in: layers and home.
+user_post_registrations (1)
+  Stores:  job or event applications: location, note, resume link.
+  Used in: apply form, page view.
+post_chat_messages (26)
+  Stores:  chat between a user and a service center.
+  Used in: complaint posts.
+user_personal_event_details (2)
+  Stores:  event date and contact details.
+  Used in: event posts.
+user_post_issue_details (1)
+  Stores:  issue status, building, floor, assigned person.
+  Used in: centers.
+
+Extra details for page posts, used in page view, layers and home:
+  user_job_details (1)      job type, pay, deadline, link
+  job_skills_map (3)        skills a job needs
+  job_education_map (2)     education a job needs
+  job_experience (1)        years of experience a job needs
+  user_event_details (0)    event type, name, date, link
+  user_news_details (0)     article link, summary, language, breaking news
+  user_offer_details (2)    offer dates, coupon code, link
+
+
+2.7 CLASSIFIED ADS
+------------------
+
+All are used in the Classifieds layer, the ad form and the profile page.
+
+  user_classified_details (5)            price, condition, phone, email
+  classified_images (12)                 photos
+  classified_sub_categories (12)         such as Cars or Mobiles
+  classified_vehicle_details (3)         brand, model, year, fuel, owners
+  classified_electronics_details (1)     brand, model, warranty, storage
+  classified_furniture_details (1)       material, colour, size
+  classified_real_estate_details (0)     type, area, rooms, rent
+  vehicle_brands (82)                    list to choose from
+  vehicle_models (69)                    list to choose from
+  electronics_brands (106)               list to choose from
+
+
+2.8 PRODUCT COMPLAINTS
+----------------------
+
+  user_complaint_posts (7)       product, service center, status
+  brands (20)                    list to choose from
+  products (42)                  list to choose from
+  service_center_brands (8)      brands each service center handles
+  service_center_products (26)   products each service center handles
+  Used in: complaint form, page view, profile.
+
+
+2.9 SOCIAL
+----------
+
+  friends (7)                 pairs of friends. Used in profile, layers.
+  friend_requests (9)         sender, receiver, status. Used in profile.
+  user_followed_pages (11)    pages a user follows. Used in follow button.
+  user_followed_layers (130)  layers a user follows. Used in home, layers.
+  user_notifications (33)     message, type, read or not. Saved, but no
+                              screen shows them today.
+  user_bottom_bar (67)        bottom bar shortcuts. Saved at onboarding;
+                              the bottom bar is switched off today.
+
+
+2.10 LISTS THE APP READS
+------------------------
+
+  layers (7)                      News, Jobs, Events, My Friends, My Pages,
+                                  Classifieds, Offers
+  post_category_templates (77)    post categories, icons and colours
+  category_layer_map (45)         which category goes in which layer
+  user_category_permissions (10)  categories normal users can post in
+  skills (20)                     job form
+  education_qualifications (16)   job form
+  languages (13)                  news form and filters
+
+
+2.11 OLD NEWS APP (ALL EMPTY)
+-----------------------------
+
+Used by /nearby-news:
+  hyperlocal_news, hyperlocal_categories, classified_ads, obituaries,
+  user_details
+
+Used only by routes that no screen calls:
+  map_news, map_news_categories, map_news_views, user_roles
+
+
+2.12 IN THE DATABASE, BUT NOT IN THIS APP'S CODE
+------------------------------------------------
+
+  assets (1), asset_images (1), asset_category_templates (6),
+  asset_health_logs (0), page_items (11), page_item_images (25),
+  page_leads (19), page_lead_notes (31), lead_stage_templates (7),
+  community_type_departments (10), complaint_messages (0)
+
+  page_leads has columns for customer phone and email. These tables
+  probably belong to another app that shares this database.
+
+
+======================================================================
+3. USER INFORMATION WE STORE
+======================================================================
+
+3.1 ACCOUNT
+-----------
+
+  Full name                     users
+  Username                      users, usernames
+  Password (encrypted)          users. Empty for Google users.
+  Role                          users
+  Joined date                   users
+  Bio (optional)                user_profiles
+  Profile picture link          user_profiles. The file is on wowfy.in,
+                                or on Google for Google users.
+  Google account ID             auth_providers. Google users only.
+  Admin email and password      admin_logins. Super admins only.
+
+
+3.2 ACTIVITY
+------------
+
+  Challenges accepted or completed, points, dates     user_challenges
+  Completed challenge entries and likes               people_data,
+                                                      people_likes
+  Post likes                                          user_post_likes,
+                                                      community_post_likes
+  Post views with time                                user_post_views
+  Friends and friend requests                         friends,
+                                                      friend_requests
+  Pages and layers followed                           user_followed_pages,
+                                                      user_followed_layers
+  Communities followed and role                       user_community_follow,
+                                                      community_members
+  Center membership and role                          page_members
+  Notifications                                       user_notifications
+  Shortcuts                                           user_bottom_bar
+
+
+3.3 WHAT USERS TYPE IN OR UPLOAD
+--------------------------------
+
+  Posts, images and the location chosen on the map    user_posts,
+                                                      community_posts
+  Phone and email on classified ads       user_classified_details
+  Contact details on events               user_personal_event_details
+  Applications: chosen location, note,
+  resume link                             user_post_registrations
+  Complaints and issues                   user_complaint_posts,
+                                          user_complaint_details,
+                                          user_post_issue_details,
+                                          community_post_issue_details
+  Complaint chat messages                 post_chat_messages
+  Company details                         user_companies. No button opens
+                                          this form today.
+
+
+3.4 KEPT IN THE USER'S BROWSER
+------------------------------
+
+  Login cookie (user_token)     user ID, name, username, role, and whether
+                                they follow a layer or community
+  Copy of the login token       saved after following a community
+  Current profile               name, username, picture, bio, role
+  Read and viewed posts         post IDs
+  Hidden challenges             challenge IDs, for each page
+
+
+3.5 NOT SAVED IN THE DATABASE
+-----------------------------
+
+  Email address      Not saved for the account. For Google users, the part
+                     before "@" becomes the username.
+  Phone number       Not asked for at signup.
+  Live location      Used in the browser to show distance. /home and
+                     /nearby-news send it to the server to find nearby
+                     posts, and /page/:id sends it when a photo challenge
+                     is completed. It is checked, not saved.
+  Date of birth,
+  gender             Not asked for.
+
+
+3.6 WHAT USERS CANNOT DO TODAY
+------------------------------
+
+  There is no screen or API for app users to edit a profile, change a
+  password, or delete an account.
