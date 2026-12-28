@@ -1,31 +1,71 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Pencil, Plus, QrCode, Search } from "lucide-react";
+import { ExternalLink, Loader2, Pencil, Plus, QrCode, Search } from "lucide-react";
 import toast from "react-hot-toast";
 import ChallengeForm, { CATEGORIES, PageOptions } from "./ChallengeForm";
 import PasswordModal from "./PasswordModal";
 import QrModal from "./QrModal";
-import { api, inputClass, primaryButton, secondaryButton } from "./ui";
+import UsersModal from "./UsersModal";
+import { Pager, api, formatDate, inputClass, primaryButton, secondaryButton } from "./ui";
 
 const noFilters = { page_id: "", district_id: "", category: "", status: "", added: "", search: "" };
 
-const formatDate = (value) =>
-  value ? new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
-
 const publicUrl = (page) => (page.is_challenge_page ? `/communities?communityId=${page.id}` : `/page/${page.id}`);
+
+const count = (value) => value.toLocaleString("en-IN");
+
+/** Totals for the challenges that match the filters. */
+function Summary({ summary }) {
+  const rate = summary.attempted ? Math.round((summary.completed / summary.attempted) * 100) : 0;
+  const figures = [
+    ["Users taking part", summary.users, "Different people"],
+    ["Attempted", summary.attempted, "Challenges accepted"],
+    ["In progress", summary.in_progress, "Accepted, not finished"],
+    ["Completed", summary.completed, summary.attempted ? `${rate}% of attempts` : "None yet"],
+    ["Points given", summary.points, "For completed challenges"],
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      {figures.map(([label, value, note]) => (
+        <div key={label} className="flex flex-col rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <dt className="text-sm text-slate-600">{label}</dt>
+          <dd className="text-2xl font-semibold">{count(value)}</dd>
+          <dd className="text-xs text-slate-600">{note}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** A number in the list; opens the users behind it unless it is zero. */
+function UsersCount({ value, label, title, onClick }) {
+  if (!value) return <span className="text-slate-500">0</span>;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${count(value)} ${label}: ${title}. Show users`}
+      className="rounded font-medium text-indigo-700 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+    >
+      {count(value)}
+    </button>
+  );
+}
 
 export default function AdminPanel({ admin }) {
   const [pages, setPages] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [filters, setFilters] = useState(noFilters);
   const [searchText, setSearchText] = useState("");
+  const [sort, setSort] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
   const [result, setResult] = useState(null); // { challenges, total, page, pages }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(null); // a challenge, or "new"
   const [qrFor, setQrFor] = useState(null);
+  const [usersFor, setUsersFor] = useState(null); // { challenge, status }
   const [changingPassword, setChangingPassword] = useState(false);
   const latestRequest = useRef(0);
 
@@ -45,7 +85,7 @@ export default function AdminPanel({ admin }) {
   const loadChallenges = useCallback(async () => {
     const request = ++latestRequest.current;
     setLoading(true);
-    const params = new URLSearchParams(Object.entries({ ...filters, page: pageNumber }).filter(([, value]) => value));
+    const params = new URLSearchParams(Object.entries({ ...filters, sort, page: pageNumber }).filter(([, value]) => value));
     try {
       const data = await api(`challenges?${params}`);
       if (request !== latestRequest.current) return; // a newer search is on its way
@@ -56,7 +96,7 @@ export default function AdminPanel({ admin }) {
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
-  }, [filters, pageNumber]);
+  }, [filters, sort, pageNumber]);
 
   useEffect(() => {
     loadPages();
@@ -106,6 +146,7 @@ export default function AdminPanel({ admin }) {
     // Show the new challenge at the top of its page's list
     setSearchText("");
     setFilters({ ...noFilters, page_id: String(challenge.page_id) });
+    setSort("");
     setPageNumber(1);
     loadPages();
     if (challenge.verification === "qr") setQrFor(challenge);
@@ -161,7 +202,9 @@ export default function AdminPanel({ admin }) {
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        {result && <Summary summary={result.summary} />}
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -226,6 +269,19 @@ export default function AdminPanel({ admin }) {
             <option value="">Added by anyone</option>
             <option value="panel">Added in this panel</option>
           </select>
+          <select
+            aria-label="Sort by"
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value);
+              setPageNumber(1);
+            }}
+            className={inputClass}
+          >
+            <option value="">Newest first</option>
+            <option value="attempted">Most attempted</option>
+            <option value="completed">Most completed</option>
+          </select>
         </div>
 
         {error && (
@@ -238,21 +294,24 @@ export default function AdminPanel({ admin }) {
         )}
 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[820px] text-left text-sm" aria-busy={loading}>
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
+          <table className="w-full min-w-[1040px] text-left text-sm" aria-busy={loading}>
+            <thead className="border-b border-slate-200 bg-slate-50 whitespace-nowrap text-xs text-slate-600">
               <tr>
-                <th className="px-4 py-3 font-medium">Challenge</th>
-                <th className="px-4 py-3 font-medium">Category</th>
-                <th className="px-4 py-3 text-right font-medium">Points</th>
-                <th className="px-4 py-3 font-medium">Created by</th>
-                <th className="px-4 py-3 font-medium">On map</th>
-                <th className="px-4 py-3 text-right font-medium">Actions</th>
+                <th className="px-3 py-3 font-medium">Challenge</th>
+                <th className="px-3 py-3 font-medium">Category</th>
+                <th className="px-3 py-3 text-right font-medium">Points</th>
+                <th className="px-3 py-3 text-right font-medium">Attempted</th>
+                <th className="px-3 py-3 text-right font-medium">In progress</th>
+                <th className="px-3 py-3 text-right font-medium">Completed</th>
+                <th className="px-3 py-3 font-medium">Created by</th>
+                <th className="px-3 py-3 font-medium">On map</th>
+                <th className="px-3 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y divide-slate-100 ${loading && result ? "opacity-50" : ""}`}>
               {result?.challenges.map((challenge) => (
                 <tr key={challenge.id}>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">
                     <div className="flex items-center gap-3">
                       <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-slate-100">
                         {challenge.image_url && (
@@ -268,13 +327,27 @@ export default function AdminPanel({ admin }) {
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3">{challenge.category}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{challenge.reward_points}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">{challenge.category}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{challenge.reward_points}</td>
+                  {[
+                    ["attempted", "", "attempted"],
+                    ["in_progress", "in_progress", "in progress"],
+                    ["completed", "completed", "completed"],
+                  ].map(([key, status, label]) => (
+                    <td key={key} className="px-3 py-3 text-right tabular-nums">
+                      <UsersCount
+                        value={challenge.progress[key]}
+                        label={label}
+                        title={challenge.title}
+                        onClick={() => setUsersFor({ challenge, status })}
+                      />
+                    </td>
+                  ))}
+                  <td className="whitespace-nowrap px-3 py-3">
                     {challenge.created_by_name || <span className="text-slate-500">Not recorded</span>}
                     <p className="text-xs text-slate-600">{formatDate(challenge.created_at)}</p>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">
                     <button
                       type="button"
                       role="switch"
@@ -292,7 +365,7 @@ export default function AdminPanel({ admin }) {
                       />
                     </button>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
                       {challenge.verification === "qr" && (
                         <button type="button" onClick={() => setQrFor(challenge)} className={`${secondaryButton} px-3 py-1.5`}>
@@ -320,31 +393,7 @@ export default function AdminPanel({ admin }) {
           )}
         </div>
 
-        {result && result.pages > 1 && (
-          <nav className="flex items-center justify-end gap-3 text-sm" aria-label="Pages of results">
-            <span className="text-slate-600">
-              Page {result.page} of {result.pages}
-            </span>
-            <button
-              type="button"
-              aria-label="Previous page"
-              disabled={result.page <= 1 || loading}
-              onClick={() => setPageNumber(result.page - 1)}
-              className={`${secondaryButton} px-3`}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Next page"
-              disabled={result.page >= result.pages || loading}
-              onClick={() => setPageNumber(result.page + 1)}
-              className={`${secondaryButton} px-3`}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </nav>
-        )}
+        {result && <Pager page={result.page} pages={result.pages} disabled={loading} onChange={setPageNumber} />}
       </main>
 
       {editing && (
@@ -359,6 +408,13 @@ export default function AdminPanel({ admin }) {
         />
       )}
       {qrFor && <QrModal challenge={qrFor} onClose={() => setQrFor(null)} />}
+      {usersFor && (
+        <UsersModal
+          challenge={usersFor.challenge}
+          initialStatus={usersFor.status}
+          onClose={() => setUsersFor(null)}
+        />
+      )}
       {changingPassword && <PasswordModal onClose={() => setChangingPassword(false)} />}
     </>
   );

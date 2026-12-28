@@ -18,6 +18,10 @@ function createPool() {
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
+    // Encrypt the connection. MySQL 8's newer login type (caching_sha2_password) also needs
+    // this to log in. The server's certificate is self-signed, so it is not verified.
+    // DB_SSL=off is for a local server without SSL.
+    ssl: process.env.DB_SSL === "off" ? undefined : { rejectUnauthorized: false },
     connectionLimit: Number(process.env.DB_POOL_SIZE || 5),
     maxIdle: 2,
     idleTimeout: 60000,
