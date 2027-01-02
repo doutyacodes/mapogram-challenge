@@ -254,7 +254,7 @@ export default function ChallengeForm({ challenge, pages, initialPageId, initial
           <section className="grid gap-4 sm:grid-cols-3">
             {numberField("reward_points", "Points earned")}
             {numberField("entry_points", "Entry points", "0 shows as Free")}
-            {numberField("radius_meters", "Distance (metres)", "How close a photo challenge must be done")}
+            {numberField("radius_meters", "Distance (metres)", "How close the user must be to complete it")}
           </section>
 
           <section>

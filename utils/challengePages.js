@@ -47,9 +47,9 @@ export function challengeCategory(row) {
 }
 
 /**
- * How a challenge is completed. "qr": scan the code at the place. "media": be near the place
- * and upload a photo or video. Challenge pages always use QR codes; on the older /page/:id
- * maps only Food and Events do.
+ * How a challenge is completed, always near the place. "qr": scan the code there. "media":
+ * upload a photo or video. Challenge pages always use QR codes; on the older /page/:id maps
+ * only Food and Events do.
  */
 export function verificationMethod(challenge, pageTypeCategory) {
   if (pageTypeCategory === CHALLENGE_PAGE_TYPE_CATEGORY) return "qr";
@@ -296,9 +296,11 @@ const LOCATION_TOLERANCE_METERS = 100;
 /** Check the proof for completing a challenge. Returns null when it is fine, else { error, code }. */
 async function checkProof(tx, challenge, proof) {
   if (verificationMethod(challenge, challenge.page_type_category) === "qr") {
-    return checkQrText(challenge.id, proof.qrCode, tx);
+    const problem = await checkQrText(challenge.id, proof.qrCode, tx);
+    if (problem) return problem;
+  } else if (!proof.mediaUrl) {
+    return { error: "Upload a photo or video to complete this", code: 400 };
   }
-  if (!proof.mediaUrl) return { error: "Upload a photo or video to complete this", code: 400 };
   const place = await challengeLocation(tx, challenge);
   if (!place) return null; // no stored location to compare with
   if (!proof.location) return { error: "Turn on location to complete this", code: 400 };
