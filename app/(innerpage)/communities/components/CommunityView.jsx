@@ -1526,15 +1526,18 @@ export default function CommunityView({
     return () => { createdLayers.forEach(layer => layer.remove()); };
   }, [mapRef, geofenceData, isInfrastructureCommunity, selectedDistrict]);
 
-  // When an opened category's pins (or else the category groups) are outside the map's view,
-  // move there. Waits for the zoom to the district to end, because Leaflet ignores a move
-  // during a zoom animation.
+  // When an opened category's pins (or else the category groups) are outside the map's view, or
+  // the pins are too close together to tell apart, move there. Waits for the zoom to the
+  // district to end, because Leaflet ignores a move during a zoom animation.
   useEffect(() => {
     if (!mapRef || !categoryMarkers.length) return;
     const pins = categoryMarkers.filter(m => !m.isGroup);
     const timer = setTimeout(() => {
       const bounds = L.latLngBounds((pins.length ? pins : categoryMarkers).map(m => [m.lat, m.lng]));
-      if (!mapRef.getBounds().contains(bounds)) {
+      const corners = [bounds.getNorthWest(), bounds.getSouthEast()].map(c => mapRef.latLngToContainerPoint(c));
+      const { x: width, y: height } = mapRef.getSize();
+      const bunched = pins.length > 0 && corners[0].distanceTo(corners[1]) < Math.min(width, height) / 4;
+      if (!mapRef.getBounds().contains(bounds) || (bunched && mapRef.getZoom() < 15)) {
         mapRef.fitBounds(bounds, { padding: [60, 60], maxZoom: pins.length ? 15 : 10 });
       }
     }, 350);
