@@ -3,9 +3,9 @@
 //   POST { challenge_id, status, ...proof } -> accept / complete a challenge
 //
 // Completing needs proof, checked on the server (utils/challengePages.js):
-//   qr_code                            text of the QR code at the place, or
-//   media_url, media_type,             an uploaded photo / video, taken near the place
-//   latitude, longitude
+//   latitude, longitude                where the user is: must be near the place
+//   qr_code                            text of the QR code there, or
+//   media_url, media_type              an uploaded photo / video
 //
 // The user comes from the user_token cookie.
 import { NextResponse } from "next/server";

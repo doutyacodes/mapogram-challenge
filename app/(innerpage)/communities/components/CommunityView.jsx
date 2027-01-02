@@ -47,6 +47,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 // applyGoogleMapsControlStyle removed — using Leaflet
 import PostRegistrationModal from "@/components/map/posts/PostRegistrationModal";
 import StateCategoryContent from "./StateCategoryContent";
+import toast from "react-hot-toast";
 import QrScanner from "@/components/shared/QrScanner";
 import { geojsonBounds, haversineMeters } from "@/utils/map/geometry";
 import { useUserRole } from "@/app/hooks/useUserRole";
@@ -641,7 +642,7 @@ export default function CommunityView({
       setProgressSignedIn(Boolean(data.signedIn));
       setTotalPoints(data.totalPoints || 0);
       setCompletedItemIds(new Set(data.completedIds || []));
-      setAcceptedItems((data.accepted || []).slice(-5));
+      setAcceptedItems(data.accepted || []);
     } catch (err) {
       console.error('Error loading challenge progress:', err);
     }
@@ -697,17 +698,45 @@ export default function CommunityView({
 
   useEffect(() => {
     setDetailActivity(null);
-    if (!detailItemId) return;
-    loadActivity(detailItemId);
-    if (!userPosition && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        pos => setUserPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => {},
-        { enableHighAccuracy: false, maximumAge: 300000, timeout: 10000 }
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (detailItemId) loadActivity(detailItemId);
   }, [detailItemId, loadActivity]);
+
+  // Completing a challenge needs the user to be at the place, so follow their position
+  useEffect(() => {
+    if (!isChallengePage || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      pos => setUserPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      err => {
+        console.warn('Location not available:', err.message);
+        if (err.code === err.PERMISSION_DENIED) setUserPosition(null);
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [isChallengePage]);
+
+  const isNear = useCallback((item) => {
+    const target = itemLatLng(item);
+    if (!userPosition || !target) return false;
+    return haversineMeters(userPosition.lat, userPosition.lng, target.lat, target.lng) <= (item.radius_meters || 20);
+  }, [userPosition]);
+  const detailItemNear = detailItem ? isNear(detailItem) : false;
+
+  // Coming within range of a challenge in the open district shows it, once
+  const announcedItemIds = useRef(new Set());
+  useEffect(() => {
+    if (!userPosition || !selectedDistrictId || isDetailModalOpen || isQRModalOpen) return;
+    const item = Object.values(districtItems[selectedDistrictId] || {}).flat().find(i =>
+      !announcedItemIds.current.has(i.id) && !completedItemIds.has(i.id) && !deniedItemIds.has(i.id)
+      && !acceptedItems.some(a => a.id === i.id) && isNear(i)
+    );
+    if (!item) return;
+    announcedItemIds.current.add(item.id);
+    setDetailItem(item);
+    setActiveCardTab('Rules');
+    setIsDetailModalOpen(true);
+    toast.success(`You are within range of ${item.title}!`);
+  }, [userPosition, selectedDistrictId, districtItems, isNear, acceptedItems, completedItemIds, deniedItemIds, isDetailModalOpen, isQRModalOpen]);
 
   const detailDistance = useMemo(() => {
     const target = itemLatLng(detailItem);
@@ -729,7 +758,7 @@ export default function CommunityView({
   }, [progressSignedIn]);
 
   const handleAcceptItem = useCallback((item) => {
-    setAcceptedItems(prev => [...prev.filter(i => i.id !== item.id), item].slice(-5));
+    setAcceptedItems(prev => [...prev.filter(i => i.id !== item.id), item]);
     setIsDetailModalOpen(false);
     saveProgress(item, 'accepted').catch(err => console.error('Error accepting challenge:', err));
   }, [saveProgress]);
@@ -785,7 +814,11 @@ export default function CommunityView({
     setQrChecking(true);
     let points = 0;
     try {
-      const result = await saveProgress(item, 'completed', { qr_code: qrText });
+      const result = await saveProgress(item, 'completed', {
+        qr_code: qrText,
+        latitude: userPosition?.lat,
+        longitude: userPosition?.lng,
+      });
       points = result?.pointsEarned || 0;
     } catch (err) {
       console.error('Error completing challenge:', err);
@@ -804,7 +837,7 @@ export default function CommunityView({
       setIsQRModalOpen(false);
       setIsDetailModalOpen(false);
     }, 2000);
-  }, [detailItem, saveProgress]);
+  }, [detailItem, saveProgress, userPosition]);
 
   const getMarkerIcon = useCallback((category, isSelected, isGroup = false) => {
     let color = '#f97316'; // orange for challenges
@@ -908,15 +941,16 @@ export default function CommunityView({
             // Render Individual Item Markers
             items.forEach((item, index) => {
               const angle = (index + catIdx * 2.5) * (Math.PI / 2.5);
-              // Smaller radius to keep markers clustered per district
+              // Without a saved location: a ring around the middle of the district
               const radius = 0.02 + ((index % 3) * 0.02); 
+              const place = itemLatLng(item);
               
               markers.push({
                 ...item,
                 category: cat,
                 isGroup: false,
-                lat: centerLat + radius * Math.cos(angle),
-                lng: centerLng + radius * Math.sin(angle)
+                lat: place?.lat ?? centerLat + radius * Math.cos(angle),
+                lng: place?.lng ?? centerLng + radius * Math.sin(angle)
               });
             });
           }
@@ -1491,6 +1525,21 @@ export default function CommunityView({
 
     return () => { createdLayers.forEach(layer => layer.remove()); };
   }, [mapRef, geofenceData, isInfrastructureCommunity, selectedDistrict]);
+
+  // When an opened category's pins (or else the category groups) are outside the map's view,
+  // move there. Waits for the zoom to the district to end, because Leaflet ignores a move
+  // during a zoom animation.
+  useEffect(() => {
+    if (!mapRef || !categoryMarkers.length) return;
+    const pins = categoryMarkers.filter(m => !m.isGroup);
+    const timer = setTimeout(() => {
+      const bounds = L.latLngBounds((pins.length ? pins : categoryMarkers).map(m => [m.lat, m.lng]));
+      if (!mapRef.getBounds().contains(bounds)) {
+        mapRef.fitBounds(bounds, { padding: [60, 60], maxZoom: pins.length ? 15 : 10 });
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [mapRef, categoryMarkers]);
 
   // Helper function to check if a point is inside a polygon (for Infrastructure right-click)
   const checkPointInPolygon = (point, polygon) => {
@@ -2202,7 +2251,8 @@ export default function CommunityView({
 
         {/* 1. Left-side Accepted Items Stack */}
         <div className="fixed left-4 top-24 z-50 flex flex-col gap-2 pointer-events-none">
-          {acceptedItems.map((item, idx) => (
+          {/* The latest 5; older ones stay accepted and are on the map */}
+          {acceptedItems.slice(-5).map((item) => (
             <button
               key={item.id}
               onClick={() => {
@@ -2418,12 +2468,20 @@ export default function CommunityView({
                   </button>
                   <button 
                     onClick={() => {
+                      if (!detailItemNear) {
+                        toast.error(userPosition
+                          ? 'You must be closer to the location to complete this!'
+                          : 'Turn on location to complete this');
+                        return;
+                      }
                       setQrError(null);
                       setIsQRModalOpen(true);
                     }}
-                    className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-black text-sm md:text-base tracking-widest flex items-center justify-center gap-2 transition-all border-l border-white/10"
+                    className={`flex-1 font-black text-sm md:text-base tracking-widest flex items-center justify-center gap-2 transition-all ${detailItemNear
+                      ? 'bg-orange-500 hover:bg-orange-600 text-white border-l border-white/10'
+                      : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}
                   >
-                    <QrCode size={20} /> SCAN QR
+                    {detailItemNear ? <><QrCode size={20} /> SCAN QR</> : 'TOO FAR AWAY'}
                   </button>
                 </div>
               ) : deniedItemIds.has(detailItem.id) ? (

@@ -46,16 +46,21 @@ above. ":id" and ":code" stand for a value.
     tabs: Rules, People, Leaderboard.
 
  7. Accept or Hide
-    - Accept saves the challenge for the user, then shows "Show Route"
-      (opens Google Maps) and "Scan QR".
+    - Accept works from anywhere. It saves the challenge for the user,
+      then shows "Show Route" (opens Google Maps) and "Scan QR".
+    - "Scan QR" says "Too far away" until the user is within the
+      challenge's allowed distance. Location must be turned on.
+    - Coming within range of a challenge in the open district shows it
+      by itself.
     - Hide is saved only in that browser. No API call is made.
 
  8. Complete
     "Scan QR" opens the camera. The server checks that the code belongs
-    to this challenge, marks it completed and adds its points once.
-    Each challenge's QR code is printed from the admin panel and placed
-    at the location. A challenge without a printed code cannot be
-    completed yet.
+    to this challenge and that the user is near the place (allowed
+    distance plus 100 m, because phone locations drift). It then marks
+    the challenge completed and adds its points once.
+    Every challenge has a QR code. It is printed from the admin panel
+    and placed at the location.
 
 
 1.2 API CALLS IN THE MAIN FLOW
@@ -98,7 +103,7 @@ Challenge map
   GET   /api/challenge-pages/:id/items       items of the tapped district
   GET   /api/challenges/:id/activity         People and Leaderboard tabs
   POST  /api/challenges/user                 accept, or complete with the
-                                             scanned QR code
+                                             scanned QR code and location
   POST  /api/challenges/people/:id/like      like a person's entry
 
 
@@ -769,7 +774,7 @@ Used only by routes that no screen calls:
   Phone number       Not asked for at signup.
   Live location      Used in the browser to show distance. /home and
                      /nearby-news send it to the server to find nearby
-                     posts, and /page/:id sends it when a photo challenge
+                     posts, and the challenge maps send it when a challenge
                      is completed. It is checked, not saved.
   Date of birth,
   gender             Not asked for.
